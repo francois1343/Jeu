@@ -1,4 +1,4 @@
-const CACHE = "arcade-station-v74";
+const CACHE = "arcade-station-v75";
 const APP_SHELL = [
   "./",
   "./index.html",
