@@ -76,6 +76,7 @@ class CyberCoreSorter {
     this.mode = "menu"; this.cores = []; this.particles = [];
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0;
     this.sorted = { cyan: 0, magenta: 0 }; this.siloFill = { cyan: 0, magenta: 0 };
+    this.siloClock = 0; this.siloElectronStarts = { cyan: [], magenta: [] };
     this.gates = []; this.siloClears = []; this.tickClock = 0; this.sinceLastSort = 99;
     this.nextId = 1; this.spawnClock = 0; this.draggedId = null; this.keyboardId = null;
     this.lastTime = performance.now(); this.statusTimer = 0; this.wakeLock = null;
@@ -180,6 +181,7 @@ class CyberCoreSorter {
     this.audio.init(); this.requestWakeLock();
     this.mode = "running"; this.cores = []; this.particles = [];
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0; this.sorted = { cyan: 0, magenta: 0 }; this.siloFill = { cyan: 0, magenta: 0 };
+    this.siloClock = 0; this.siloElectronStarts = { cyan: [], magenta: [] };
     this.siloClears = []; this.tickClock = 0; this.sinceLastSort = 99;
     this.gates.forEach((gate) => Object.assign(gate, { open: 0, state: "idle", pending: 0, timer: 0 }));
     this.nextId = 1; this.spawnClock = difficultyFor(0).spawnEvery; this.draggedId = null; this.keyboardId = null;
@@ -332,9 +334,11 @@ class CyberCoreSorter {
     this.combo = this.sinceLastSort <= 2.35 ? this.combo + 1 : 1; this.sinceLastSort = 0; this.bestCombo = Math.max(this.bestCombo, this.combo);
     const multiplier = Math.min(5, 1 + Math.floor(this.combo / 5));
     this.score += 100 * multiplier; this.totalSorted++; this.sorted[zone]++; this.siloFill[zone]++;
+    this.siloElectronStarts[zone][this.siloFill[zone] - 1] = this.siloClock;
     this.createImplosion(core.x, core.y, CORE_COLORS[zone]); this.audio.drop(this.combo);
     if (this.siloFill[zone] >= 40) {
       const bonus = 4000 * multiplier; this.score += bonus; this.siloFill[zone] = 0; this.siloClears.push({ type: zone, life: 1.15, maxLife: 1.15 });
+      this.siloElectronStarts[zone].length = 0;
       const siloX = zone === "cyan" ? this.width * .15 : this.width * .85; this.createSiloBurst(siloX, this.height * .55, CORE_COLORS[zone]);
       this.showStatus(`SILO PURGÉ — COMBO +${bonus.toLocaleString("fr-FR")}`, "good"); this.audio.levelUp();
     } else this.showStatus(this.combo >= 5 ? `SÉRIE ×${this.combo}` : "NOYAU CONFINÉ", "good");
@@ -391,6 +395,7 @@ class CyberCoreSorter {
   update(delta) {
     if (this.mode === "running") {
       const settings = difficultyFor(this.totalSorted); this.sinceLastSort += delta;
+      this.siloClock += delta;
       this.spawnClock = Math.min(settings.spawnEvery, this.spawnClock + delta * 1000);
       if (this.spawnClock >= settings.spawnEvery && this.cores.length < settings.maxActive && this.triggerWave()) this.spawnClock = 0;
       this.updateGates(delta);
@@ -472,8 +477,10 @@ class CyberCoreSorter {
 
       // Tuyau d'admission et trappe circulaire dirigés vers la piste centrale.
       const intakeY = top + 72; const hatchX = isCyan ? x + siloWidth - 2 : x + 2; const pipeEnd = isCyan ? this.width * .292 : this.width * .708;
+      const lastEntry = this.siloElectronStarts[type][fill - 1];
+      const accepting = !this.reducedMotion.matches && lastEntry !== undefined && this.siloClock - lastEntry < .24;
       ctx.strokeStyle = "#624b3d"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
-      ctx.strokeStyle = `${color}66`; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
+      ctx.strokeStyle = accepting ? color : `${color}66`; ctx.lineWidth = accepting ? 4 : 3; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
       ctx.fillStyle = "#101a25"; ctx.strokeStyle = "#71889b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(hatchX, intakeY, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       const hatchPulse = this.reducedMotion.matches ? 0 : Math.sin(time * 2.2) * 1.5;
       ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hatchX, intakeY, 11 + hatchPulse, 0, Math.PI * 2); ctx.stroke();
@@ -488,15 +495,11 @@ class CyberCoreSorter {
       ctx.fillStyle = glass; ctx.strokeStyle = `${color}88`; ctx.lineWidth = 2; this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, 13); ctx.fill(); ctx.stroke();
       ctx.save(); this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, 13); ctx.clip();
       const energyTop = chamberY + chamberH * (1 - fill / 40); const energy = ctx.createLinearGradient(0, energyTop, 0, chamberY + chamberH); energy.addColorStop(0, `${color}22`); energy.addColorStop(1, `${color}55`); ctx.fillStyle = energy; ctx.fillRect(chamberX, energyTop, chamberW, chamberY + chamberH - energyTop);
-      ctx.globalAlpha = .2; ctx.strokeStyle = color; ctx.lineWidth = 1; for (let line = chamberY + 13; line < chamberY + chamberH; line += 17) { ctx.beginPath(); ctx.moveTo(chamberX, line); ctx.lineTo(chamberX + chamberW, line - 7); ctx.stroke(); } ctx.restore();
+      ctx.globalAlpha = .13; ctx.strokeStyle = color; ctx.lineWidth = 1; for (let line = chamberY + 13; line < chamberY + chamberH; line += 17) { ctx.beginPath(); ctx.moveTo(chamberX, line); ctx.lineTo(chamberX + chamberW, line - 7); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      this.drawSiloElectrons(ctx, type, chamberX, chamberY, chamberW, chamberH, intakeY);
+      ctx.restore();
       ctx.fillStyle = "rgba(255,255,255,.15)"; this.roundRect(ctx, chamberX + 7, chamberY + 8, Math.max(3, chamberW * .045), chamberH - 18, 3); ctx.fill();
-
-      // Empilement réel des 40 noyaux, cinq colonnes sur huit rangées.
-      const columns = 5; const gapX = (chamberW - 20) / (columns - 1); const gapY = Math.min(23, (chamberH - 26) / 8); const radius = Math.max(3.5, Math.min(8, gapX * .27));
-      for (let index = 0; index < fill; index++) {
-        const column = index % columns; const row = Math.floor(index / columns); const px = chamberX + 10 + column * gapX; const py = chamberY + chamberH - 13 - row * gapY;
-        ctx.shadowColor = color; ctx.shadowBlur = 7; ctx.fillStyle = "#071018"; ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.fillStyle = color; ctx.globalAlpha = .65; ctx.beginPath(); ctx.arc(px - radius * .25, py - radius * .25, radius * .3, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
-      }
 
       // Jauge verticale, plaque technique et boulons d'armature.
       const gaugeX = isCyan ? x + siloWidth - 8 : x + 4; ctx.fillStyle = "#071018"; ctx.fillRect(gaugeX, chamberY + 8, 4, chamberH - 16); ctx.fillStyle = color; ctx.fillRect(gaugeX, chamberY + 8 + (chamberH - 16) * (1 - fill / 40), 4, (chamberH - 16) * fill / 40);
@@ -515,6 +518,46 @@ class CyberCoreSorter {
       if (clear) { const alpha = clear.life / clear.maxLife; ctx.globalAlpha = alpha; ctx.fillStyle = "#fff"; ctx.shadowColor = color; ctx.shadowBlur = 45; ctx.fillRect(chamberX + chamberW * .43, chamberY, chamberW * .14, chamberH); ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x + siloWidth / 2, chamberY + chamberH / 2, (1 - alpha) * siloWidth * .7, 0, Math.PI * 2); ctx.stroke(); }
       ctx.restore();
     });
+  }
+  drawSiloElectrons(ctx, type, x, y, width, height, intakeY) {
+    const fill = this.siloFill[type];
+    if (!fill) return;
+
+    const color = CORE_COLORS[type];
+    const reduceMotion = this.reducedMotion.matches;
+    const clock = reduceMotion ? 0 : this.siloClock;
+    const radius = Math.max(2.5, Math.min(3.8, width * .045));
+    const padding = radius * 2 + 2;
+    const intakeX = type === "cyan" ? x + width - padding : x + padding;
+    const phaseOffset = type === "cyan" ? .2 : 1.6;
+    const starts = this.siloElectronStarts[type];
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = `${color}66`;
+
+    for (let index = 0; index < fill; index++) {
+      const phaseX = phaseOffset + index * 2.4 + clock * (.78 + index % 5 * .13);
+      const phaseY = phaseOffset + index * 1.9 + clock * (.45 + index % 7 * .07);
+      const roamX = x + width / 2 + (width / 2 - padding) * (.78 * Math.cos(phaseX) + .2 * Math.sin(phaseY));
+      const roamY = y + height / 2 + (height / 2 - padding) * Math.sin(phaseY);
+      const age = clock - (starts[index] ?? -1);
+      const entry = reduceMotion ? 1 : Math.min(1, age / .55);
+      const progress = entry * (2 - entry);
+      const px = intakeX + (roamX - intakeX) * progress;
+      const py = intakeY + (roamY - intakeY) * progress;
+
+      if (!reduceMotion) {
+        const tailX = entry < 1 ? px + (intakeX - px) * .18 : px + Math.sin(phaseX) * 7;
+        const tailY = entry < 1 ? py + (intakeY - py) * .18 : py - Math.cos(phaseY) * 13;
+        ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(px, py); ctx.stroke();
+      }
+      ctx.fillStyle = `${color}40`;
+      ctx.beginPath(); ctx.arc(px, py, radius * 1.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#fff4db";
+      ctx.beginPath(); ctx.arc(px, py, radius * .46, 0, Math.PI * 2); ctx.fill();
+    }
   }
   roundRect(ctx, x, y, width, height, radius) { ctx.beginPath(); ctx.moveTo(x+radius,y); ctx.arcTo(x+width,y,x+width,y+height,radius); ctx.arcTo(x+width,y+height,x,y+height,radius); ctx.arcTo(x,y+height,x,y,radius); ctx.arcTo(x,y,x+width,y,radius); ctx.closePath(); }
   drawCore(ctx, core) {
