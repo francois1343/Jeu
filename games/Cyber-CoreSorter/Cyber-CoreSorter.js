@@ -1,7 +1,8 @@
 "use strict";
 
 const STORAGE_KEY = "francis_arcade_cyber_core_sorter_v2";
-const CORE_COLORS = Object.freeze({ cyan: "#00f3ff", magenta: "#ff3bd4" });
+const CORE_COLORS = Object.freeze({ cyan: "#5be6d6", magenta: "#ff7098" });
+const CORE_FUSE_X = Object.freeze({ cyan: .23, magenta: .14 });
 
 function difficultyFor(sorted) {
   const level = Math.min(12, 1 + Math.floor(sorted / 18));
@@ -61,6 +62,8 @@ class CyberCoreSorter {
   constructor() {
     this.canvas = document.getElementById("gameCanvas");
     this.context = this.canvas.getContext("2d");
+    this.coreSprites = Object.fromEntries([...document.querySelectorAll("[data-core-sprite]")].map((image) => [image.dataset.coreSprite, image]));
+    this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     this.elements = {};
     ["hud", "score", "combo", "level", "best-score", "cyan-count", "magenta-count", "zone-labels", "status-message", "start-screen", "pause-screen", "game-over-screen", "game-over-reason", "final-score", "final-combo", "new-record", "btn-start", "btn-restart", "btn-menu", "btn-pause", "btn-resume", "btn-quit", "btn-sound", "btn-leaderboard", "btn-close-leaderboard", "leaderboard-dialog", "leaderboard-list", "leaderboard-empty"].forEach((id) => { this.elements[id] = document.getElementById(id); });
 
@@ -155,13 +158,16 @@ class CyberCoreSorter {
     this.canvas.height = Math.round(this.height * this.ratio);
     this.canvas.style.width = `${this.width}px`; this.canvas.style.height = `${this.height}px`;
     this.context.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    this.layoutArena();
     this.cores.forEach((core) => {
       core.x = Math.max(core.radius, Math.min(this.width - core.radius, core.x * this.width / oldWidth));
-      core.y = Math.max(105 + core.radius, Math.min(this.height - 65 - core.radius, core.y * this.height / oldHeight));
+      core.y = Math.max(this.arenaTop + core.radius, Math.min(this.height - 65 - core.radius, core.y * this.height / oldHeight));
     });
-    this.layoutGates();
   }
-  layoutGates() {
+  layoutArena() {
+    const hud = this.elements.hud;
+    const hudBottom = (hud.offsetTop + hud.offsetHeight) || (this.width <= 600 ? 130 : 140);
+    this.arenaTop = Math.max(105, Math.min(hudBottom + 10, this.height - 185));
     const positions = [.39, .5, .61];
     if (!this.gates.length) this.gates = positions.map((ratio, id) => ({ id, x: this.width * ratio, open: 0, state: "idle", pending: 0, timer: 0 }));
     else this.gates.forEach((gate, index) => { gate.x = this.width * positions[index]; });
@@ -181,6 +187,7 @@ class CyberCoreSorter {
     this.hidePanels();
     this.elements.hud.classList.remove("hidden");
     this.elements.hud.classList.remove("critical");
+    this.layoutArena();
     this.elements["zone-labels"].classList.remove("hidden");
     this.elements["btn-pause"].classList.remove("hidden");
     this.updateHUD(); this.showStatus("CONFINEMENT ACTIF", "good");
@@ -253,7 +260,7 @@ class CyberCoreSorter {
     if (!core) return;
     event.preventDefault(); const point = this.pointerPosition(event);
     core.x = Math.max(core.radius, Math.min(this.width - core.radius, point.x - core.offsetX));
-    core.y = Math.max(95 + core.radius, Math.min(this.height - 48 - core.radius, point.y - core.offsetY));
+    core.y = Math.max(this.arenaTop + core.radius, Math.min(this.height - 48 - core.radius, point.y - core.offsetY));
   }
   pointerUp(event, cancelled = false) {
     if (this.draggedId === null) return;
@@ -307,7 +314,9 @@ class CyberCoreSorter {
     const settings = difficultyFor(this.totalSorted);
     if (this.cores.length >= settings.maxActive) return;
     const radius = Math.max(25, Math.min(35, this.width * .045));
-    const gate = this.gates[gateIndex] || this.gates[1]; const x = gate.x + (Math.random() - .5) * 10; const y = 125;
+    const gate = this.gates[gateIndex] || this.gates[1];
+    const x = gate.x + (Math.random() - .5) * 10;
+    const y = this.arenaTop + radius + 16;
     const type = Math.random() < .5 ? "cyan" : "magenta";
     this.cores.push({ id: this.nextId++, type, x, y, radius, vx: (Math.random() - .5) * 26, vy: settings.speed, remaining: settings.fuse, maxFuse: settings.fuse, phase: Math.random() * Math.PI * 2, dragging: false, offsetX: 0, offsetY: 0 });
     this.audio.spawn();
@@ -387,13 +396,15 @@ class CyberCoreSorter {
       this.updateGates(delta);
       let expired = null;
       this.cores.forEach((core) => {
-        core.remaining -= delta * 1000 * (core.dragging ? .2 : 1); core.phase += delta * 2.4;
+        core.remaining -= delta * 1000 * (core.dragging ? .2 : 1);
+        const urgency = 1 - Math.max(0, core.remaining / core.maxFuse);
+        core.phase += delta * (4.8 + urgency * 8);
         if (!core.dragging) {
           core.x += core.vx * delta; core.y += core.vy * delta; core.vy = Math.min(settings.speed * 1.25, core.vy + settings.speed * .08 * delta);
           const left = this.width * .31 + core.radius; const right = this.width * .69 - core.radius;
           if (core.x < left || core.x > right) { core.x = Math.max(left, Math.min(right, core.x)); core.vx *= -.85; }
           if (core.y > this.height - 78 - core.radius) { core.y = this.height - 78 - core.radius; core.vy = -settings.speed * .52; }
-          if (core.y < 122 && core.vy < 0) core.vy = settings.speed;
+          if (core.y < this.arenaTop + core.radius + 16 && core.vy < 0) core.vy = settings.speed;
         }
         if (core.remaining <= 0 && !expired) expired = core;
       });
@@ -418,31 +429,38 @@ class CyberCoreSorter {
   render(time) {
     const ctx = this.context; ctx.clearRect(0, 0, this.width, this.height);
     this.drawArena(ctx, time);
-    this.drawSilos(ctx, time); this.drawGates(ctx, time); this.drawLowerGarages(ctx, time);
-    this.cores.forEach((core) => this.drawCore(ctx, core, time));
+    this.drawSilos(ctx, time); this.drawGates(ctx);
+    this.cores.forEach((core) => this.drawCore(ctx, core));
     this.drawParticles(ctx);
   }
   drawArena(ctx, time) {
     const leftEdge = this.width * .29; const rightEdge = this.width * .71;
-    const cyanGradient = ctx.createLinearGradient(0, 0, leftEdge, 0); cyanGradient.addColorStop(0, "rgba(0,243,255,.18)"); cyanGradient.addColorStop(1, "rgba(0,243,255,.015)");
-    const magentaGradient = ctx.createLinearGradient(rightEdge, 0, this.width, 0); magentaGradient.addColorStop(0, "rgba(255,59,212,.015)"); magentaGradient.addColorStop(1, "rgba(255,59,212,.18)");
+    const cyanGradient = ctx.createLinearGradient(0, 0, leftEdge, 0); cyanGradient.addColorStop(0, "#2cafa326"); cyanGradient.addColorStop(1, "#2cafa303");
+    const magentaGradient = ctx.createLinearGradient(rightEdge, 0, this.width, 0); magentaGradient.addColorStop(0, "#de526203"); magentaGradient.addColorStop(1, "#de526226");
     ctx.fillStyle = cyanGradient; ctx.fillRect(0, 0, leftEdge, this.height);
     ctx.fillStyle = magentaGradient; ctx.fillRect(rightEdge, 0, this.width - rightEdge, this.height);
-    const track = ctx.createLinearGradient(leftEdge, 0, rightEdge, 0); track.addColorStop(0, "rgba(90,125,155,.08)"); track.addColorStop(.5, "rgba(170,210,235,.14)"); track.addColorStop(1, "rgba(90,125,155,.08)"); ctx.fillStyle = track; ctx.fillRect(leftEdge, 92, rightEdge - leftEdge, this.height - 147);
-    ctx.save(); ctx.setLineDash([8, 12]); ctx.lineDashOffset = -time * 18; ctx.lineWidth = 2;
-    ctx.strokeStyle = "rgba(0,243,255,.42)"; ctx.beginPath(); ctx.moveTo(leftEdge, 92); ctx.lineTo(leftEdge, this.height - 55); ctx.stroke();
-    ctx.strokeStyle = "rgba(255,59,212,.42)"; ctx.beginPath(); ctx.moveTo(rightEdge, 92); ctx.lineTo(rightEdge, this.height - 55); ctx.stroke(); ctx.restore();
-    ctx.save(); ctx.strokeStyle = "rgba(190,220,255,.08)"; ctx.lineWidth = 1;
-    const center = this.width / 2; for (let ring = 1; ring <= 4; ring++) { ctx.beginPath(); ctx.arc(center, this.height / 2, ring * 52 + Math.sin(time * 1.5 + ring) * 4, 0, Math.PI * 2); ctx.stroke(); }
+    const trackBottom = this.height - 55;
+    const track = ctx.createLinearGradient(leftEdge, 0, rightEdge, 0);
+    track.addColorStop(0, "#d0a07b05"); track.addColorStop(.5, "#d0a07b18"); track.addColorStop(1, "#d0a07b05");
+    ctx.fillStyle = track; ctx.fillRect(leftEdge, this.arenaTop, rightEdge - leftEdge, Math.max(0, trackBottom - this.arenaTop));
+    ctx.save(); ctx.setLineDash([8, 12]); ctx.lineDashOffset = this.reducedMotion.matches ? 0 : -time * 14; ctx.lineWidth = 2;
+    ctx.strokeStyle = "#5be6d66b"; ctx.beginPath(); ctx.moveTo(leftEdge, this.arenaTop); ctx.lineTo(leftEdge, trackBottom); ctx.stroke();
+    ctx.strokeStyle = "#ff70986b"; ctx.beginPath(); ctx.moveTo(rightEdge, this.arenaTop); ctx.lineTo(rightEdge, trackBottom); ctx.stroke();
     ctx.restore();
   }
-  drawGates(ctx, time) {
+  drawGates(ctx) {
     const settings = difficultyFor(this.totalSorted); const active = settings.gateCount === 1 ? [1] : settings.gateCount === 2 ? [0,2] : [0,1,2];
     this.gates.forEach((gate) => {
-      const width = Math.max(58, Math.min(92, this.width * .13)); const y = 91; const lit = active.includes(gate.id);
-      ctx.save(); ctx.translate(gate.x, y); ctx.shadowColor = lit ? "#9bcfff" : "transparent"; ctx.shadowBlur = lit ? 10 : 0; ctx.fillStyle = lit ? "#172637" : "#0b1119"; ctx.strokeStyle = lit ? "#6d92ae" : "#26313d"; ctx.lineWidth = 2; ctx.fillRect(-width/2, -16, width, 34); ctx.strokeRect(-width/2, -16, width, 34);
-      const separation = gate.open * width * .38; ctx.fillStyle = "#26394a"; ctx.fillRect(-width/2 + 4 - separation, -12, width/2 - 6, 26); ctx.fillRect(2 + separation, -12, width/2 - 6, 26);
-      ctx.fillStyle = lit ? "#9bcfff" : "#344351"; ctx.fillRect(-3, -10, 6, 22); ctx.restore();
+      const width = Math.max(38, Math.min(92, this.width * .09)); const lit = active.includes(gate.id);
+      ctx.save(); ctx.translate(gate.x, this.arenaTop + 1);
+      ctx.fillStyle = lit ? "#221815" : "#1c1615"; ctx.strokeStyle = lit ? "#ba875d" : "#5c4539"; ctx.lineWidth = 2;
+      this.roundRect(ctx, -width / 2, -6, width, 23, 5); ctx.fill(); ctx.stroke();
+      ctx.clip();
+      const separation = gate.open * width * .38;
+      ctx.fillStyle = lit ? "#6b4738" : "#392c27";
+      ctx.fillRect(-width / 2 + 3 - separation, -3, width / 2 - 5, 17); ctx.fillRect(2 + separation, -3, width / 2 - 5, 17);
+      ctx.fillStyle = lit ? "#ffcc80" : "#5c4539"; ctx.fillRect(-2, 1, 4, 9);
+      ctx.restore();
     });
   }
   drawSilos(ctx, time) {
@@ -454,15 +472,16 @@ class CyberCoreSorter {
 
       // Tuyau d'admission et trappe circulaire dirigés vers la piste centrale.
       const intakeY = top + 72; const hatchX = isCyan ? x + siloWidth - 2 : x + 2; const pipeEnd = isCyan ? this.width * .292 : this.width * .708;
-      ctx.strokeStyle = "#34495b"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
+      ctx.strokeStyle = "#624b3d"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
       ctx.strokeStyle = `${color}66`; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
       ctx.fillStyle = "#101a25"; ctx.strokeStyle = "#71889b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(hatchX, intakeY, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hatchX, intakeY, 11 + Math.sin(time * 2.2) * 1.5, 0, Math.PI * 2); ctx.stroke();
+      const hatchPulse = this.reducedMotion.matches ? 0 : Math.sin(time * 2.2) * 1.5;
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hatchX, intakeY, 11 + hatchPulse, 0, Math.PI * 2); ctx.stroke();
 
       // Châssis blindé extérieur et pieds du silo.
-      ctx.shadowColor = color; ctx.shadowBlur = 11; ctx.fillStyle = "rgba(6,13,22,.9)"; ctx.strokeStyle = "#53697c"; ctx.lineWidth = 4; this.roundRect(ctx, x, top, siloWidth, height, 22); ctx.fill(); ctx.stroke();
-      ctx.shadowBlur = 0; ctx.fillStyle = "#1a2a38"; ctx.fillRect(x + 8, top + 8, siloWidth - 16, 27); ctx.fillRect(x + 8, bottom - 26, siloWidth - 16, 18);
-      ctx.strokeStyle = "#7990a2"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 17, bottom); ctx.lineTo(x + 12, bottom + 18); ctx.moveTo(x + siloWidth - 17, bottom); ctx.lineTo(x + siloWidth - 12, bottom + 18); ctx.stroke();
+      ctx.fillStyle = "#211a18f0"; ctx.strokeStyle = "#886954"; ctx.lineWidth = 4; this.roundRect(ctx, x, top, siloWidth, height, 22); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#41312a"; ctx.fillRect(x + 8, top + 8, siloWidth - 16, 27); ctx.fillRect(x + 8, bottom - 26, siloWidth - 16, 18);
+      ctx.strokeStyle = "#b59276"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 17, bottom); ctx.lineTo(x + 12, bottom + 18); ctx.moveTo(x + siloWidth - 17, bottom); ctx.lineTo(x + siloWidth - 12, bottom + 18); ctx.stroke();
 
       // Chambre vitrée, reflet et énergie de remplissage.
       const glass = ctx.createLinearGradient(chamberX, 0, chamberX + chamberW, 0); glass.addColorStop(0, `${color}18`); glass.addColorStop(.28, "rgba(220,245,255,.08)"); glass.addColorStop(.48, "rgba(255,255,255,.015)"); glass.addColorStop(1, `${color}12`);
@@ -481,7 +500,15 @@ class CyberCoreSorter {
 
       // Jauge verticale, plaque technique et boulons d'armature.
       const gaugeX = isCyan ? x + siloWidth - 8 : x + 4; ctx.fillStyle = "#071018"; ctx.fillRect(gaugeX, chamberY + 8, 4, chamberH - 16); ctx.fillStyle = color; ctx.fillRect(gaugeX, chamberY + 8 + (chamberH - 16) * (1 - fill / 40), 4, (chamberH - 16) * fill / 40);
-      ctx.font = `700 ${Math.max(7, Math.min(10, siloWidth * .055))}px Orbitron`; ctx.textAlign = "center"; ctx.fillStyle = color; ctx.fillText(`CONFINEMENT ${type.toUpperCase()}`, x + siloWidth / 2, top + 26);
+      ctx.save(); ctx.translate(x + siloWidth / 2, top + 22);
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.beginPath();
+      if (isCyan) {
+        ctx.moveTo(-6, -3); ctx.lineTo(0, 3); ctx.lineTo(6, -3);
+      } else {
+        ctx.moveTo(0, -6); ctx.lineTo(6, 0); ctx.lineTo(0, 6); ctx.lineTo(-6, 0); ctx.closePath();
+      }
+      ctx.stroke(); ctx.restore();
       [[x+10,top+12],[x+siloWidth-10,top+12],[x+10,bottom-10],[x+siloWidth-10,bottom-10]].forEach(([boltX,boltY]) => { ctx.fillStyle = "#9fb0bd"; ctx.beginPath(); ctx.arc(boltX,boltY,2.2,0,Math.PI*2); ctx.fill(); });
 
       const clear = this.siloClears.find((effect) => effect.type === type);
@@ -489,36 +516,68 @@ class CyberCoreSorter {
       ctx.restore();
     });
   }
-  drawLowerGarages(ctx, time) {
-    const trackLeft = this.width * .31; const trackRight = this.width * .69; const totalWidth = trackRight - trackLeft; const gap = 7; const doorWidth = (totalWidth - gap * 2) / 3; const top = this.height - 69; const doorHeight = 59;
-    this.gates.forEach((gate, index) => {
-      const x = trackLeft + index * (doorWidth + gap); const activity = gate.open; const shutterLift = activity * doorHeight * .22;
-      ctx.save();
-      ctx.fillStyle = "#070c13"; ctx.strokeStyle = "#52677a"; ctx.lineWidth = 3; ctx.fillRect(x, top, doorWidth, doorHeight); ctx.strokeRect(x, top, doorWidth, doorHeight);
-      ctx.save(); ctx.beginPath(); ctx.rect(x + 4, top + 4, doorWidth - 8, doorHeight - 8); ctx.clip();
-      const shutter = ctx.createLinearGradient(0, top, 0, top + doorHeight); shutter.addColorStop(0, "#263949"); shutter.addColorStop(1, "#101b26"); ctx.fillStyle = shutter; ctx.fillRect(x + 4, top + 4 - shutterLift, doorWidth - 8, doorHeight - 8);
-      ctx.strokeStyle = "rgba(170,205,225,.24)"; ctx.lineWidth = 1; for (let railY = top + 9 - shutterLift; railY < top + doorHeight; railY += 8) { ctx.beginPath(); ctx.moveTo(x + 5, railY); ctx.lineTo(x + doorWidth - 5, railY); ctx.stroke(); }
-      ctx.restore();
-      ctx.fillStyle = "#071018"; ctx.strokeStyle = "#8195a5"; ctx.lineWidth = 2; ctx.fillRect(x - 3, top - 8, doorWidth + 6, 10); ctx.strokeRect(x - 3, top - 8, doorWidth + 6, 10);
-      ctx.fillStyle = activity > .15 ? "#b6f7ff" : "#ffb23e"; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 8; ctx.beginPath(); ctx.arc(x + doorWidth - 10, top - 3, 3, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowBlur = 0; ctx.fillStyle = "rgba(6,10,15,.78)"; ctx.fillRect(x + 7, top + doorHeight - 16, doorWidth - 14, 11); ctx.fillStyle = "#91a4b5"; ctx.font = `600 ${Math.max(6, Math.min(8, doorWidth * .09))}px Orbitron`; ctx.textAlign = "center"; ctx.fillText(`GARAGE 0${index + 1}`, x + doorWidth / 2, top + doorHeight - 8);
-      ctx.restore();
-    });
-  }
   roundRect(ctx, x, y, width, height, radius) { ctx.beginPath(); ctx.moveTo(x+radius,y); ctx.arcTo(x+width,y,x+width,y+height,radius); ctx.arcTo(x+width,y+height,x,y+height,radius); ctx.arcTo(x,y+height,x,y,radius); ctx.arcTo(x,y,x+width,y,radius); ctx.closePath(); }
-  drawCore(ctx, core, time) {
-    const color = CORE_COLORS[core.type]; const urgency = 1 - Math.max(0, core.remaining / core.maxFuse); const pulse = 1 + Math.sin(time * (4 + urgency * 12) + core.phase) * (.025 + urgency * .09); const criticalFlash = urgency > .74 && Math.sin(time * (18 + urgency * 10)) > .1;
-    ctx.save(); ctx.translate(core.x, core.y); ctx.scale(pulse, pulse);
-    ctx.shadowColor = criticalFlash ? "#ffffff" : urgency > .72 ? "#ff4155" : color; ctx.shadowBlur = 14 + urgency * 24;
-    ctx.fillStyle = criticalFlash ? "#eaffff" : "#07101a"; ctx.strokeStyle = criticalFlash ? "#ffffff" : color; ctx.lineWidth = core.dragging ? 5 : 3;
-    ctx.beginPath(); ctx.arc(0, 0, core.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.rotate(time * (core.type === "cyan" ? 1.2 : -1.2) + core.phase);
-    ctx.setLineDash([5, 6]); ctx.lineWidth = 2; ctx.globalAlpha = .75; ctx.beginPath(); ctx.arc(0, 0, core.radius * .72, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-    ctx.rotate(-(time * (core.type === "cyan" ? 1.2 : -1.2) + core.phase)); ctx.globalAlpha = 1;
-    const glow = ctx.createRadialGradient(-5, -6, 1, 0, 0, core.radius * .55); glow.addColorStop(0, "#ffffff"); glow.addColorStop(.22, color); glow.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, 0, core.radius * .58, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0; ctx.strokeStyle = urgency > .72 ? "#ff4155" : "rgba(255,255,255,.65)"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, core.radius + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, core.remaining / core.maxFuse)); ctx.stroke();
-    if (urgency > .72) { ctx.fillStyle = "#fff"; ctx.font = `700 ${Math.round(core.radius * .45)}px Orbitron`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(Math.ceil(core.remaining / 1000), 0, 1); }
-    if (core.id === this.keyboardId) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.setLineDash([3,4]); ctx.beginPath(); ctx.arc(0,0,core.radius+12,0,Math.PI*2); ctx.stroke(); }
+  drawCore(ctx, core) {
+    const { type, radius } = core;
+    const color = CORE_COLORS[type];
+    const remaining = Math.max(0, core.remaining / core.maxFuse);
+    const urgency = 1 - remaining;
+    const critical = remaining < .28;
+    const animate = !this.reducedMotion.matches && this.mode === "running";
+    const step = core.phase;
+    const sway = animate ? Math.sin(step) : 0;
+    const lift = core.dragging ? 4 : 0;
+    const squash = 1 + sway * (critical ? .08 : .035);
+    const size = radius * 2.42;
+    ctx.save();
+    ctx.translate(core.x, core.y);
+
+    ctx.fillStyle = "#0006";
+    ctx.beginPath(); ctx.ellipse(0, radius * .9, radius * .75, radius * .19, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = core.dragging ? 3.5 : 2.5;
+    ctx.strokeStyle = "#120d0caa";
+    ctx.beginPath(); ctx.arc(0, 0, radius + 7, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = critical ? "#ff9263" : color;
+    ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(0, 0, radius + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * remaining); ctx.stroke();
+
+    ctx.save();
+    ctx.translate(0, sway * radius * .07 - lift);
+    ctx.rotate(sway * (critical ? .14 : .075));
+    ctx.scale(squash, 1 / squash);
+    const sprite = this.coreSprites[type];
+    if (sprite?.complete && sprite.naturalWidth) {
+      ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    } else {
+      ctx.fillStyle = "#28201e"; ctx.strokeStyle = color;
+      ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    const fuseX = radius * CORE_FUSE_X[type];
+    const fuseY = -radius * 1.05;
+    const spark = animate ? (1 + Math.sin(step * 2.2)) / 2 : .5;
+    const sparkSize = 1.4 + urgency * 2 + spark;
+    ctx.fillStyle = critical ? "#ff9d59" : "#ffdb8d";
+    ctx.beginPath(); ctx.arc(fuseX, fuseY, sparkSize, 0, Math.PI * 2); ctx.fill();
+    if (critical) {
+      ctx.strokeStyle = "#ffe5a8"; ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(fuseX - 3, fuseY - 4); ctx.lineTo(fuseX - 5, fuseY - 8 - spark * 2);
+      ctx.moveTo(fuseX + 4, fuseY - 3); ctx.lineTo(fuseX + 7 + spark * 2, fuseY - 6);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (critical) {
+      const badgeY = radius + 10;
+      ctx.fillStyle = "#261913"; this.roundRect(ctx, -12, badgeY - 8, 24, 16, 5); ctx.fill();
+      ctx.fillStyle = "#ffedd4"; ctx.font = "700 11px Orbitron"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(Math.ceil(core.remaining / 1000), 0, badgeY);
+    }
+    if (core.id === this.keyboardId) {
+      ctx.strokeStyle = "#fff1dc"; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.arc(0, 0, radius + 11, 0, Math.PI * 2); ctx.stroke();
+    }
     ctx.restore();
   }
   drawParticles(ctx) {

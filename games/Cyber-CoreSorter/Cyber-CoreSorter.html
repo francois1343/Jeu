@@ -4,7 +4,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://nnqfomqgagfshujyfrtl.supabase.co wss://nnqfomqgagfshujyfrtl.supabase.co; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' data: blob:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#05080f" />
+    <meta name="theme-color" content="#181411" />
     <title>Cyber-Core Sorter</title>
     <!-- SEO_META_START -->
     <meta name="description" content="Triez les noyaux cybernétiques dans le bon canal avant la surcharge. Jouez gratuitement sur Francis Arcade." />
@@ -15,7 +15,7 @@
     <meta property="og:locale" content="fr_BE" />
     <meta name="twitter:card" content="summary" />
     <!-- SEO_META_END -->
-    <link rel="icon" href="../../assets/icons/arcade-icon-v2-192.png" />
+    <link rel="icon" href="assets/cyber-core-logo.png" type="image/png" />
     <link rel="stylesheet" href="Cyber-CoreSorter.css" />
     <link rel="stylesheet" href="../../css/shared/arcade-fonts.css" />
   </head>
@@ -26,7 +26,7 @@
         <header id="hud" class="hud hidden" aria-label="Informations de partie">
           <div class="hud-stat"><small>SCORE</small><strong id="score">0</strong></div>
           <div class="hud-stat"><small>COMBO</small><strong id="combo">×1</strong></div>
-          <div class="hud-core" aria-hidden="true"><span></span></div>
+          <div class="hud-core" aria-hidden="true"><img src="assets/cyber-core-logo.png" alt="" width="44" height="44" /></div>
           <div class="hud-stat"><small>NIVEAU</small><strong id="level">1</strong></div>
           <div class="hud-stat"><small>RECORD</small><strong id="best-score">0</strong></div>
         </header>
@@ -38,15 +38,17 @@
         <div id="status-message" class="status-message" role="status" aria-live="polite"></div>
 
         <section id="start-screen" class="panel glass" aria-labelledby="title">
-          <p class="eyebrow">PROTOCOLE DE CONFINEMENT</p>
-          <h1 id="title" class="title">CYBER-CORE <span class="neon-split">SORTER</span></h1>
-          <p class="lead">Les noyaux deviennent instables. Faites-les glisser vers le canal de leur couleur avant la fin de leur charge.</p>
+          <div class="brand-lockup">
+            <img class="game-logo" src="assets/cyber-core-logo.png" alt="" width="96" height="96" />
+            <h1 id="title" class="title">CYBER-CORE <span>SORTER</span></h1>
+          </div>
+          <p class="lead">Glissez chaque bombe dans le silo de sa couleur avant qu’elle n’explose.</p>
           <div class="rule-grid">
-            <div class="rule cyan-rule"><i class="mini-core"></i><span><strong>CYAN À GAUCHE</strong><small>Glisser ou touche ←</small></span></div>
-            <div class="rule magenta-rule"><i class="mini-core"></i><span><strong>MAGENTA À DROITE</strong><small>Glisser ou touche →</small></span></div>
+            <div class="rule cyan-rule"><img class="core-preview" data-core-sprite="cyan" src="assets/core-cyan.png" alt="" width="94" height="94" /><span><strong>CYAN À GAUCHE</strong><small>Clavier ←</small></span></div>
+            <div class="rule magenta-rule"><img class="core-preview" data-core-sprite="magenta" src="assets/core-magenta.png" alt="" width="94" height="94" /><span><strong>MAGENTA À DROITE</strong><small>Clavier →</small></span></div>
           </div>
           <p class="warning"><span>!</span> Mauvais canal ou charge épuisée = explosion</p>
-         <button id="btn-start" class="neon-btn" type="button">INITIALISER</button>
+          <button id="btn-start" class="neon-btn" type="button">JOUER</button>
           <button id="btn-leaderboard" class="leaderboard-btn" type="button"><span aria-hidden="true">◇</span> CLASSEMENT LOCAL</button>
         </section>
 
