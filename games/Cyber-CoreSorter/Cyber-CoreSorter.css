@@ -50,7 +50,7 @@ button { font: inherit; }
 .panel { width: min(92vw, 530px); padding: clamp(1.5rem, 5vw, 2.7rem); border-radius: 18px; text-align: center; pointer-events: auto; }
 .eyebrow { margin: 0 0 .65rem; color: #8ca2b8; font-size: .65rem; font-weight: 700; letter-spacing: .22em; }
 .eyebrow.danger { color: var(--red); }
-#start-screen { background: radial-gradient(ellipse at 18% 0, #9e573d42, transparent 57%), var(--glass-bg); }
+#start-screen { padding-block: clamp(1rem, 3.2vh, 1.8rem); background: radial-gradient(ellipse at 18% 0, #9e573d42, transparent 57%), var(--glass-bg); }
 .brand-lockup { display: flex; align-items: center; justify-content: center; gap: clamp(.55rem, 2vw, 1.05rem); }
 .game-logo { width: clamp(66px, 17vw, 114px); height: auto; flex: none; filter: drop-shadow(0 5px 8px #0008); }
 .title { margin: 0; font-size: clamp(1.25rem, 5vw, 2.4rem); font-weight: 900; line-height: .98; letter-spacing: .015em; text-align: left; }
@@ -66,6 +66,16 @@ button { font: inherit; }
 .core-preview { flex: none; width: clamp(64px, 18vw, 94px); height: auto; aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 4px 5px #0008); }
 .warning { display: flex; justify-content: center; align-items: center; gap: .5rem; margin: 1.1rem 0; color: #cfb8a8; font: .78rem system-ui, sans-serif; }
 .warning span { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--red); border: 1px solid var(--red); border-radius: 50%; font-weight: 800; }
+.difficulty-picker { min-width: 0; margin: 0 0 .85rem; padding: 0; border: 0; }
+.difficulty-picker legend { padding: 0; margin-bottom: .35rem; color: #e7cdb5; font: 700 .88rem/1 "Rajdhani", system-ui, sans-serif; }
+.difficulty-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
+.difficulty-options label { position: relative; }
+.difficulty-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.difficulty-options span { display: grid; min-height: 42px; place-items: center; color: #e7cdb5; border: 1px solid #684b3e; border-radius: 8px; background: #291f1d; font: 700 1rem/1 "Rajdhani", system-ui, sans-serif; }
+.difficulty-options input:hover + span { border-color: #b38862; }
+.difficulty-options input:checked + span { color: #2b1d16; background: #efbd82; border-color: #ffd7a0; }
+.difficulty-options input:focus-visible + span { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.difficulty-hint { margin: .38rem 0 0; min-height: 1.2em; color: #d3b7aa; font: .78rem/1.2 system-ui, sans-serif; }
 
 .neon-btn { width: 100%; min-height: 50px; color: #291a17; background: linear-gradient(155deg, #ffe2a6, #edaa62); border: 1px solid #ffddaa; border-radius: 10px; box-shadow: 0 3px #935057, 0 5px 14px #0005; cursor: pointer; font-weight: 900; letter-spacing: .14em; transition: transform .15s ease, filter .15s ease; }
 .neon-btn:hover, .neon-btn:focus-visible { transform: translateY(-2px); filter: brightness(1.1); outline: 2px solid var(--yellow); outline-offset: 3px; }
@@ -98,6 +108,8 @@ button { font: inherit; }
 .hud-stat small { display: block; color: #cfb3a2; font-size: .53rem; letter-spacing: .12em; }
 .hud-stat strong { display: block; margin-top: .18rem; color: var(--white); font-size: clamp(.85rem, 2.6vw, 1.25rem); }
 #combo { color: var(--yellow); } #level { color: var(--cyan); }
+.hud-level { display: flex; justify-content: center; align-items: baseline; gap: .28rem; }
+.second-chance { color: var(--yellow); font-size: .75rem; }
 .hud-core { display: grid; place-items: center; height: 70px; border-inline: 1px solid #dab18d24; }
 .hud-core img { object-fit: contain; }
 .hud.critical { border-color: rgba(255,65,85,.85); animation: danger-hud .34s ease-in-out infinite alternate; }
@@ -162,11 +174,26 @@ button { font: inherit; }
 @media (max-width: 460px) { .panel { padding: 1.35rem; } .lead { margin-block: .85rem; } .warning { margin-block: .85rem; } }
 @media (max-width: 460px) { .leaderboard-shell { padding: 1.15rem .8rem; } .leaderboard-row { grid-template-columns: 30px 1fr auto; gap: .4rem; padding-inline: .5rem; } }
 @media (max-height: 650px) { .panel { padding-block: 1.15rem; } .lead { margin-block: .7rem; } .rule { min-height: 55px; } .warning { margin-block: .65rem; } }
+@media (max-width: 460px) and (max-height: 650px) {
+  #start-screen { margin-top: 40px; padding-block: .85rem; max-height: calc(100dvh - 52px); overflow: auto; }
+  #start-screen .game-logo { width: 58px; }
+  #start-screen .rule { display: flex; align-items: center; gap: .25rem; padding: .3rem; text-align: left; }
+  #start-screen .rule strong { font-size: .79rem; }
+  #start-screen .rule small { font-size: .66rem; }
+  #start-screen .core-preview { width: 37px; }
+  #start-screen .lead, #start-screen .warning { margin-block: .55rem; }
+  #start-screen .neon-btn { min-height: 44px; }
+  #start-screen .leaderboard-btn { margin-top: .55rem; }
+}
 @media (max-height: 460px) and (min-width: 461px) {
-  #start-screen { padding-block: .85rem; }
-  .game-logo { width: 65px; }
-  .title { font-size: 1.7rem; }
-  .rule { display: flex; align-items: center; justify-content: center; gap: .45rem; padding: .2rem .4rem; text-align: left; }
-  .core-preview { width: 42px; height: 42px; }
+  #start-screen { display: grid; width: min(91vw, 660px); grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: .4rem .8rem; padding: .8rem 1rem; }
+  #start-screen .game-logo { width: 52px; }
+  #start-screen .title { font-size: clamp(1.1rem, 3vw, 1.52rem); }
+  #start-screen .lead { grid-area: 2 / 1; margin: 0; font-size: .82rem; }
+  #start-screen .rule-grid { grid-area: 1 / 2 / 3; align-self: stretch; gap: .4rem; }
+  #start-screen .rule { min-height: 0; align-content: center; padding: .25rem .25rem .4rem; }
+  #start-screen .core-preview { width: 44px; }
+  #start-screen .warning, #start-screen .difficulty-picker { grid-column: 1 / -1; margin: .15rem 0; }
+  #start-screen .neon-btn, #start-screen .leaderboard-btn { min-height: 43px; margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

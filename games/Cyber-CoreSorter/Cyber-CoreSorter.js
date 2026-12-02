@@ -1,11 +1,14 @@
 "use strict";
 
-const STORAGE_KEY = "francis_arcade_cyber_core_sorter_v2";
+const LEGACY_STORAGE_KEY = "francis_arcade_cyber_core_sorter_v2";
+const PREFERENCES_KEY = "francis_arcade_cyber_core_sorter_preferences";
+const SCORES_KEY_PREFIX = "francis_arcade_cyber_core_sorter_scores_";
 const CORE_COLORS = Object.freeze({ cyan: "#5be6d6", magenta: "#ff7098" });
 const CORE_FUSE_X = Object.freeze({ cyan: .23, magenta: .14 });
 const BOTTOM_GATE_ID = 3;
 const GATE_WARNING_SECONDS = .42;
-const TOP_GATES_BY_COUNT = [[], [1], [0, 2], [0, 1, 2]];
+const SIDE_TOP_GATES = [0, 2];
+const TOP_GATES_BY_COUNT = [[], [1], SIDE_TOP_GATES, [0, 1, 2]];
 const SILO_TYPES = ["cyan", "magenta"];
 const SILO_CAPACITY = 40;
 const SILO_ENTRY_SECONDS = .35;
@@ -14,18 +17,63 @@ const SILO_PURGE_EFFECT_SECONDS = .88;
 const PURGE_REST_SECONDS = 3;
 const POINTS_EFFECT_SECONDS = .9;
 const FIRST_SORT_GOAL = 5;
+const DIFFICULTIES = {
+  relax: {
+    name: "Détente", description: "Mèches longues et une seconde chance.",
+    spawnScale: 1.48, fuseScale: 1.45, speedScale: .82, activeOffset: -1,
+    bursts: false, pairedEvery: 0, secondChance: true,
+  },
+  arcade: {
+    name: "Arcade", description: "Cadence classique, trappes en haut et en bas.",
+    spawnScale: 1, fuseScale: 1, speedScale: 1, activeOffset: 0,
+    bursts: true, pairedEvery: 0, secondChance: false,
+  },
+  expert: {
+    name: "Expert", description: "Mèches courtes et arrivées simultanées.",
+    spawnScale: .86, fuseScale: .76, speedScale: 1.14, activeOffset: 1,
+    bursts: true, pairedEvery: 3, secondChance: false,
+  },
+};
 
-function difficultyFor(sorted) {
+function difficultyFor(sorted, key = "arcade") {
+  const profile = DIFFICULTIES[key];
   const level = Math.min(12, 1 + Math.floor(sorted / 18));
   return {
     level,
-    spawnEvery: Math.max(480, 1800 - (level - 1) * 125),
-    fuse: Math.max(3000, 8500 - (level - 1) * 430),
-    maxActive: Math.min(10, 3 + Math.floor(level / 2)),
+    spawnEvery: Math.round(Math.max(480, 1800 - (level - 1) * 125) * profile.spawnScale),
+    fuse: Math.round(Math.max(3000, 8500 - (level - 1) * 430) * profile.fuseScale),
+    maxActive: Math.min(10, 3 + Math.floor(level / 2) + profile.activeOffset),
     gateCount: level === 1 ? 1 : level === 2 ? 2 : 3,
-    burstChance: level < 3 ? 0 : Math.min(.62, .18 + level * .045),
-    speed: Math.min(150, 48 + level * 8),
+    burstChance: profile.bursts && level >= 3 ? Math.min(.62, .18 + level * .045) : 0,
+    speed: Math.min(150, 48 + level * 8) * profile.speedScale,
+    pairedEvery: profile.pairedEvery,
   };
+}
+
+function readStorage(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
+}
+
+function writeStorage(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* Le jeu reste jouable sans stockage local. */ }
+}
+
+function compareScores(a, b) { return b.score - a.score || b.combo - a.combo || b.cores - a.cores; }
+
+function loadRecords(key) {
+  const saved = readStorage(SCORES_KEY_PREFIX + key) ?? (key === "arcade" ? readStorage(LEGACY_STORAGE_KEY) : null);
+  const entries = Array.isArray(saved?.leaderboard) ? saved.leaderboard : [];
+  const leaderboard = entries.filter((entry) => Number.isFinite(Number(entry?.score)) && Number(entry.score) > 0).map((entry) => ({
+    score: Number(entry.score),
+    level: Math.max(1, Number(entry.level) || 1),
+    combo: Math.max(0, Number(entry.combo) || 0),
+    cores: Math.max(0, Number(entry.cores) || 0),
+    date: Number.isFinite(Date.parse(entry.date)) ? entry.date : null,
+  })).sort(compareScores).slice(0, 10);
+  const savedBest = Number(saved?.bestScore);
+  const bestScore = Math.max(Number.isFinite(savedBest) ? savedBest : 0, leaderboard[0]?.score ?? 0);
+  if (!leaderboard.length && bestScore > 0) leaderboard.push({ score: bestScore, level: 1, combo: 0, cores: 0, date: null });
+  return { bestScore, leaderboard };
 }
 
 function zoneForX(x, width) {
@@ -59,6 +107,7 @@ class AudioEngine {
   gate() { this.tone(82, .12, "sawtooth", .045); this.tone(118, .09, "square", .03, .06); }
   drop(combo) { this.tone(280, .045, "sine", .07); this.tone(640 + Math.min(combo, 12) * 18, .13, "triangle", .065, .035); }
   tick(criticality) { this.tone(920 + criticality * 480, .035, "square", .035); }
+  protect() { this.tone(320, .18, "triangle", .08); this.tone(640, .28, "sine", .065, .07); }
   levelUp() { [523, 659, 784, 1046].forEach((note, index) => this.tone(note, .16, "triangle", .055, index * .055)); }
   explode() {
     [150, 95, 52].forEach((note, index) => this.tone(note, .42, "sawtooth", .12, index * .055));
@@ -76,13 +125,16 @@ class CyberCoreSorter {
     this.coreSprites = Object.fromEntries([...document.querySelectorAll("[data-core-sprite]")].map((image) => [image.dataset.coreSprite, image]));
     this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     this.elements = {};
-    ["hud", "score", "combo", "level", "best-score", "cyan-count", "magenta-count", "zone-labels", "status-message", "sort-goal", "sort-goal-count", "sort-goal-progress", "start-screen", "pause-screen", "game-over-screen", "game-over-reason", "final-score", "final-combo", "new-record", "btn-start", "btn-restart", "btn-menu", "btn-pause", "btn-resume", "btn-quit", "btn-sound", "btn-leaderboard", "btn-close-leaderboard", "leaderboard-dialog", "leaderboard-list", "leaderboard-empty"].forEach((id) => { this.elements[id] = document.getElementById(id); });
+    ["hud", "score", "combo", "level", "best-score", "second-chance", "cyan-count", "magenta-count", "zone-labels", "status-message", "sort-goal", "sort-goal-count", "sort-goal-progress", "difficulty-picker", "difficulty-hint", "start-screen", "pause-screen", "game-over-screen", "game-over-reason", "result-difficulty", "final-score", "final-combo", "new-record", "btn-start", "btn-restart", "btn-menu", "btn-pause", "btn-resume", "btn-quit", "btn-sound", "btn-leaderboard", "btn-close-leaderboard", "leaderboard-dialog", "leaderboard-difficulty", "leaderboard-list", "leaderboard-empty"].forEach((id) => { this.elements[id] = document.getElementById(id); });
 
-    const saved = this.loadSettings();
-    this.bestScore = saved.bestScore;
-    this.leaderboard = saved.leaderboard;
+    const saved = readStorage(PREFERENCES_KEY);
+    const savedDifficulty = saved?.difficulty;
+    this.difficultyKey = typeof savedDifficulty === "string" && Object.hasOwn(DIFFICULTIES, savedDifficulty) ? savedDifficulty : "arcade";
+    this.records = Object.fromEntries(Object.keys(DIFFICULTIES).map((key) => [key, loadRecords(key)]));
+    this.secondChance = false;
+    const savedMuted = saved?.muted ?? readStorage(LEGACY_STORAGE_KEY)?.muted;
     const sharedSound = window.ArcadeGamePreferences?.get?.().sound;
-    this.audio = new AudioEngine(typeof sharedSound === "boolean" ? !sharedSound : saved.muted);
+    this.audio = new AudioEngine(typeof sharedSound === "boolean" ? !sharedSound : Boolean(savedMuted));
     this.width = 0; this.height = 0; this.ratio = 1;
     this.mode = "menu"; this.cores = []; this.particles = [];
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0;
@@ -92,7 +144,7 @@ class CyberCoreSorter {
     this.nextId = 1; this.spawnClock = 0; this.draggedId = null; this.keyboardId = null;
     this.lastTime = performance.now(); this.statusTimer = 0; this.wakeLock = null;
 
-    this.resize(); this.bindEvents(); this.updateSoundButton(); this.updateHUD(); this.renderLeaderboard();
+    this.resize(); this.bindEvents(); this.updateSoundButton(); this.updateDifficultyMenu(); this.updateHUD(); this.renderLeaderboard();
     window.ArcadeGamePreferences?.subscribe?.(({ preferences }) => {
       this.audio.muted = !preferences.sound;
       this.updateSoundButton();
@@ -100,22 +152,33 @@ class CyberCoreSorter {
     requestAnimationFrame((time) => this.loop(time));
   }
 
-  loadSettings() {
-    try {
-      const value = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      const bestScore = Math.max(0, Number(value?.bestScore) || 0);
-      const leaderboard = Array.isArray(value?.leaderboard) ? value.leaderboard.filter((entry) => Number(entry?.score) > 0).map((entry) => ({ score: Number(entry.score), level: Math.max(1, Number(entry.level) || 1), combo: Math.max(0, Number(entry.combo) || 0), cores: Math.max(0, Number(entry.cores) || 0), date: entry.date || null })).sort((a, b) => b.score - a.score).slice(0, 10) : [];
-      if (!leaderboard.length && bestScore > 0) leaderboard.push({ score: bestScore, level: 1, combo: 0, cores: 0, date: null });
-      return { bestScore, muted: Boolean(value?.muted), leaderboard };
-    } catch (_) { return { bestScore: 0, muted: false, leaderboard: [] }; }
+  roundDifficulty() {
+    return difficultyFor(this.totalSorted, this.difficultyKey);
   }
-  saveSettings() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ bestScore: this.bestScore, muted: this.audio.muted, leaderboard: this.leaderboard })); } catch (_) { /* Le jeu reste jouable sans stockage local. */ }
+  savePreferences() {
+    writeStorage(PREFERENCES_KEY, { difficulty: this.difficultyKey, muted: this.audio.muted });
+  }
+  updateDifficultyMenu() {
+    this.elements["difficulty-picker"].querySelectorAll('input[name="difficulty"]').forEach((input) => {
+      input.checked = input.value === this.difficultyKey;
+    });
+    const profile = DIFFICULTIES[this.difficultyKey];
+    this.elements["difficulty-hint"].textContent = profile.description;
+    this.elements["leaderboard-difficulty"].textContent = `MODE ${profile.name.toUpperCase()}`;
+    this.elements["result-difficulty"].textContent = `${profile.name.toUpperCase()} · INCIDENT CRITIQUE`;
   }
   bindEvents() {
     window.addEventListener("resize", () => this.resize());
     window.addEventListener("keydown", (event) => this.onKeyDown(event));
-    window.addEventListener("beforeunload", () => this.saveSettings());
+    this.elements["difficulty-picker"].addEventListener("change", (event) => {
+      const { name, value } = event.target;
+      if (this.mode !== "menu" || name !== "difficulty" || !Object.hasOwn(DIFFICULTIES, value)) return;
+      this.difficultyKey = value;
+      this.savePreferences();
+      this.updateDifficultyMenu();
+      this.updateHUD();
+      this.renderLeaderboard();
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.mode === "running") this.pause();
       else if (!document.hidden && this.mode === "running") this.requestWakeLock();
@@ -144,7 +207,8 @@ class CyberCoreSorter {
   }
   renderLeaderboard() {
     const list = this.elements["leaderboard-list"]; list.replaceChildren();
-    this.leaderboard.forEach((entry) => {
+    const { leaderboard } = this.records[this.difficultyKey];
+    leaderboard.forEach((entry) => {
       const row = document.createElement("li"); row.className = "leaderboard-row";
       const meta = document.createElement("div"); meta.className = "leaderboard-meta";
       const title = document.createElement("strong"); title.textContent = `NIVEAU ${entry.level} · ${entry.cores} NOYAUX`;
@@ -153,13 +217,24 @@ class CyberCoreSorter {
       const combo = document.createElement("small"); combo.textContent = `SÉRIE DE ${entry.combo}`;
       meta.append(title, date); points.appendChild(combo); row.append(meta, points); list.appendChild(row);
     });
-    this.elements["leaderboard-empty"].classList.toggle("hidden", this.leaderboard.length > 0);
+    this.elements["leaderboard-empty"].classList.toggle("hidden", leaderboard.length > 0);
   }
   recordScore() {
-    if (this.score <= 0) return;
-    this.leaderboard.push({ score: this.score, level: difficultyFor(this.totalSorted).level, combo: this.bestCombo, cores: this.totalSorted, date: new Date().toISOString() });
-    this.leaderboard.sort((a, b) => b.score - a.score || b.combo - a.combo || b.cores - a.cores);
-    this.leaderboard = this.leaderboard.slice(0, 10); this.renderLeaderboard();
+    if (this.score <= 0) return false;
+    const key = this.difficultyKey;
+    const current = this.records[key];
+    const stored = loadRecords(key);
+    const previousBest = Math.max(current.bestScore, stored.bestScore);
+    const entry = { score: this.score, level: this.roundDifficulty().level, combo: this.bestCombo, cores: this.totalSorted, date: new Date().toISOString() };
+    const unique = new Map([...stored.leaderboard, ...current.leaderboard, entry].map((score) => [JSON.stringify(score), score]));
+    const records = {
+      bestScore: Math.max(previousBest, this.score),
+      leaderboard: [...unique.values()].sort(compareScores).slice(0, 10),
+    };
+    this.records[key] = records;
+    writeStorage(SCORES_KEY_PREFIX + key, records);
+    this.renderLeaderboard();
+    return this.score > previousBest;
   }
   resize() {
     const oldWidth = this.width || window.innerWidth;
@@ -213,12 +288,14 @@ class CyberCoreSorter {
     this.audio.init(); this.requestWakeLock();
     this.mode = "running"; this.cores = []; this.particles = [];
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0; this.sorted = { cyan: 0, magenta: 0 };
+    this.secondChance = DIFFICULTIES[this.difficultyKey].secondChance;
     this.resetSilos();
     this.tickClock = 0; this.sinceLastSort = 99;
     this.gates.forEach((gate) => Object.assign(gate, { open: 0, state: "idle", pending: 0, timer: 0 }));
     this.nextWaveFromBottom = false;
     this.lastArrivalFromBottom = true;
-    this.nextId = 1; this.spawnClock = difficultyFor(0).spawnEvery; this.draggedId = null; this.keyboardId = null;
+    this.waveNumber = 0;
+    this.nextId = 1; this.spawnClock = this.roundDifficulty().spawnEvery; this.draggedId = null; this.keyboardId = null;
     this.lastTime = performance.now();
     this.hidePanels();
     this.elements.hud.classList.remove("hidden");
@@ -228,7 +305,7 @@ class CyberCoreSorter {
     this.elements["sort-goal"].classList.remove("hidden");
     this.elements["btn-pause"].classList.remove("hidden");
     this.updateHUD(); this.showStatus("CONFINEMENT ACTIF", "good");
-    window.ArcadeGameSession?.start?.({ game: "cyber-core-sorter", mode: "classic" });
+    window.ArcadeGameSession?.start?.({ game: "cyber-core-sorter", mode: "classic", difficulty: this.difficultyKey });
   }
   restart() {
     if (["won", "lost", "abandoned"].includes(window.ArcadeGameSession?.state)) window.ArcadeGameSession.replay();
@@ -264,7 +341,7 @@ class CyberCoreSorter {
     this.audio.muted = !this.audio.muted;
     window.ArcadeGamePreferences?.update?.({ sound: !this.audio.muted });
     if (!this.audio.muted) { this.audio.init(); this.audio.tone(660, .08, "sine", .05); }
-    this.updateSoundButton(); this.saveSettings();
+    this.updateSoundButton(); this.savePreferences();
   }
   updateSoundButton() {
     const button = this.elements["btn-sound"];
@@ -327,36 +404,46 @@ class CyberCoreSorter {
     this.resolveCore(core, event.key === "ArrowLeft" ? "cyan" : "magenta");
   }
 
-  triggerWave() {
-    const settings = difficultyFor(this.totalSorted);
-    const activeIndexes = this.nextWaveFromBottom ? [BOTTOM_GATE_ID] : TOP_GATES_BY_COUNT[settings.gateCount];
-    const idle = activeIndexes.filter((index) => this.gates[index].state === "idle");
-    if (!idle.length) return false;
-    const simultaneous = settings.level >= 3 && idle.length > 1 && Math.random() < .46;
-    const chosen = simultaneous ? idle.sort(() => Math.random() - .5).slice(0, 2) : [idle[Math.floor(Math.random() * idle.length)]];
+  triggerWave(settings) {
+    const paired = settings.pairedEvery > 0 && (this.waveNumber + 1) % settings.pairedEvery === 0;
+    const topGates = TOP_GATES_BY_COUNT[settings.gateCount];
+    let chosen;
+    if (paired) {
+      const idleTop = SIDE_TOP_GATES.filter((index) => this.gates[index].state === "idle");
+      const pending = this.gates.reduce((count, gate) => count + gate.pending, 0);
+      if (!idleTop.length || this.gates[BOTTOM_GATE_ID].state !== "idle" || this.cores.length + pending + 2 > settings.maxActive) return false;
+      chosen = [idleTop[Math.floor(Math.random() * idleTop.length)], BOTTOM_GATE_ID];
+    } else {
+      const activeIndexes = this.nextWaveFromBottom ? [BOTTOM_GATE_ID] : topGates;
+      const idle = activeIndexes.filter((index) => this.gates[index].state === "idle");
+      if (!idle.length) return false;
+      const simultaneous = settings.burstChance > 0 && idle.length > 1 && Math.random() < .46;
+      chosen = simultaneous ? idle.sort(() => Math.random() - .5).slice(0, 2) : [idle[Math.floor(Math.random() * idle.length)]];
+    }
     chosen.forEach((index) => {
       const gate = this.gates[index];
       gate.state = "warning"; gate.timer = GATE_WARNING_SECONDS;
-      gate.pending = Math.random() < settings.burstChance ? 2 : 1;
+      gate.pending = !paired && Math.random() < settings.burstChance ? 2 : 1;
       this.audio.gate();
     });
+    this.waveNumber++;
     this.nextWaveFromBottom = !this.nextWaveFromBottom;
     return true;
   }
-  updateGates(delta) {
+  updateGates(delta, maxActive) {
     this.gates.forEach((gate) => {
       if (gate.state === "warning") { gate.timer -= delta; if (gate.timer <= 0) gate.state = "opening"; }
       else if (gate.state === "opening") { gate.open = Math.min(1, gate.open + delta * 3.5); if (gate.open >= 1) { gate.state = "releasing"; gate.timer = 0; } }
       else if (gate.state === "releasing") {
         gate.timer -= delta;
-        if (gate.timer <= 0 && gate.pending > 0 && this.cores.length < difficultyFor(this.totalSorted).maxActive) { this.spawnCore(gate.id); gate.pending--; gate.timer = .2; }
+        if (gate.timer <= 0 && gate.pending > 0 && this.cores.length < maxActive) { this.spawnCore(gate.id); gate.pending--; gate.timer = .2; }
         if (gate.pending === 0) { gate.state = "holding"; gate.timer = .18; }
       } else if (gate.state === "holding") { gate.timer -= delta; if (gate.timer <= 0) gate.state = "closing"; }
       else if (gate.state === "closing") { gate.open = Math.max(0, gate.open - delta * 3); if (gate.open <= 0) gate.state = "idle"; }
     });
   }
   spawnCore(gateIndex = 1) {
-    const settings = difficultyFor(this.totalSorted);
+    const settings = this.roundDifficulty();
     if (this.cores.length >= settings.maxActive) return;
     const gate = this.gates[gateIndex] || this.gates[1];
     const fromBottom = gate.id === BOTTOM_GATE_ID;
@@ -374,12 +461,11 @@ class CyberCoreSorter {
   }
   resolveCore(core, zone) {
     if (zone !== core.type) {
-      this.createExplosion(core.x, core.y, CORE_COLORS[core.type]);
-      this.endGame(`Un noyau ${core.type === "cyan" ? "cyan" : "magenta"} a été envoyé dans le mauvais canal.`);
+      this.failCore(core, `Un noyau ${core.type === "cyan" ? "cyan" : "magenta"} a été envoyé dans le mauvais canal.`);
       return;
     }
     this.cores = this.cores.filter((item) => item.id !== core.id);
-    const oldLevel = difficultyFor(this.totalSorted).level;
+    const oldLevel = this.roundDifficulty().level;
     this.combo = this.sinceLastSort <= 2.35 ? this.combo + 1 : 1; this.sinceLastSort = 0; this.bestCombo = Math.max(this.bestCombo, this.combo);
     const multiplier = Math.min(5, 1 + Math.floor(this.combo / 5));
     const points = 100 * multiplier;
@@ -393,7 +479,7 @@ class CyberCoreSorter {
     this.audio.drop(this.combo);
 
     if (this.siloFill[zone] >= SILO_CAPACITY) this.purgeSilo(zone, 4000 * multiplier);
-    const newLevel = difficultyFor(this.totalSorted).level;
+    const newLevel = this.roundDifficulty().level;
     if (this.totalSorted === FIRST_SORT_GOAL) {
       this.firstGoalAt = this.siloClock;
       this.audio.levelUp();
@@ -419,29 +505,49 @@ class CyberCoreSorter {
     }));
     this.showStatus(`PURGE · RÉPIT ${PURGE_REST_SECONDS} S`, "reward", null);
   }
+  failCore(core, reason) {
+    this.createExplosion(core.x, core.y, CORE_COLORS[core.type]);
+    if (!this.secondChance) {
+      this.endGame(reason);
+      return;
+    }
+    this.secondChance = false;
+    this.cores = this.cores.filter((item) => item.id !== core.id);
+    if (this.draggedId === core.id) {
+      this.draggedId = null;
+      this.canvas.classList.remove("dragging");
+    }
+    if (this.keyboardId === core.id) this.keyboardId = null;
+    this.cores.forEach((item) => { item.remaining = Math.max(item.remaining, 1400); });
+    this.combo = 0; this.sinceLastSort = 99;
+    this.audio.protect();
+    this.showStatus("SECONDE CHANCE UTILISÉE", "reward", 1500);
+    this.updateHUD();
+  }
   endGame(reason) {
     if (this.mode !== "running") return;
     this.mode = "gameover"; this.draggedId = null; this.canvas.classList.remove("dragging"); this.elements.hud.classList.remove("critical"); this.audio.explode(); this.releaseWakeLock();
     this.depositEffects = [];
     this.hideStatus();
     document.getElementById("game-container").classList.remove("screen-shake"); void document.getElementById("game-container").offsetWidth; document.getElementById("game-container").classList.add("screen-shake");
-    const previousBest = this.bestScore;
-    this.bestScore = Math.max(this.bestScore, this.score); this.recordScore(); this.saveSettings(); this.updateHUD();
+    const newRecord = this.recordScore();
+    this.updateHUD();
     this.elements["game-over-reason"].textContent = reason;
     this.elements["final-score"].textContent = this.score.toLocaleString("fr-FR");
     this.elements["final-combo"].textContent = this.bestCombo.toLocaleString("fr-FR");
-    this.elements["new-record"].classList.toggle("hidden", this.score <= previousBest || this.score === 0);
+    this.elements["new-record"].classList.toggle("hidden", !newRecord);
     this.elements["btn-pause"].classList.add("hidden");
     this.elements["sort-goal"].classList.add("hidden");
     setTimeout(() => { if (this.mode === "gameover") this.elements["game-over-screen"].classList.remove("hidden"); }, 520);
-    window.ArcadeGameSession?.lose?.({ score: this.score, bestCombo: this.bestCombo, level: difficultyFor(this.totalSorted).level, reason });
+    window.ArcadeGameSession?.lose?.({ score: this.score, bestCombo: this.bestCombo, level: this.roundDifficulty().level, difficulty: this.difficultyKey, reason });
   }
   updateHUD() {
     const formattedScore = this.score.toLocaleString("fr-FR");
     if (this.elements.score.textContent !== formattedScore) this.elements.score.textContent = formattedScore;
     this.elements.combo.textContent = this.combo;
-    this.elements.level.textContent = difficultyFor(this.totalSorted).level;
-    this.elements["best-score"].textContent = this.bestScore.toLocaleString("fr-FR");
+    this.elements.level.textContent = this.roundDifficulty().level;
+    this.elements["best-score"].textContent = this.records[this.difficultyKey].bestScore.toLocaleString("fr-FR");
+    this.elements["second-chance"].classList.toggle("hidden", !this.secondChance);
     SILO_TYPES.forEach((type) => this.updateSiloCount(type));
     const goalProgress = Math.min(this.totalSorted, FIRST_SORT_GOAL);
     this.elements["sort-goal-progress"].value = goalProgress;
@@ -511,12 +617,12 @@ class CyberCoreSorter {
   }
   update(delta) {
     if (this.mode === "running") {
-      const settings = difficultyFor(this.totalSorted); this.sinceLastSort += delta;
+      const settings = this.roundDifficulty(); this.sinceLastSort += delta;
       this.siloClock += delta;
       this.updateSiloEffects(delta);
       this.spawnClock = Math.min(settings.spawnEvery, this.spawnClock + delta * 1000);
-      if (this.siloClock >= this.waveResumeAt && this.spawnClock >= settings.spawnEvery && this.cores.length < settings.maxActive && this.triggerWave()) this.spawnClock = 0;
-      this.updateGates(delta);
+      if (this.siloClock >= this.waveResumeAt && this.spawnClock >= settings.spawnEvery && this.cores.length < settings.maxActive && this.triggerWave(settings)) this.spawnClock = 0;
+      this.updateGates(delta, settings.maxActive);
       let expired = null;
       this.cores.forEach((core) => {
         core.remaining -= delta * 1000 * (core.dragging ? .2 : 1);
@@ -538,7 +644,7 @@ class CyberCoreSorter {
         if (this.tickClock <= 0) { this.audio.tick(danger); this.tickClock = Math.max(.09, .43 - danger * .36); }
       } else this.tickClock = 0;
       if (this.sinceLastSort > 2.8 && this.combo) { this.combo = 0; this.updateHUD(); }
-      if (expired) { this.createExplosion(expired.x, expired.y, CORE_COLORS[expired.type]); this.endGame("La charge d'un noyau a atteint sa masse critique."); }
+      if (expired) this.failCore(expired, "La charge d'un noyau a atteint sa masse critique.");
     }
     this.particles.forEach((particle) => { particle.life -= delta; particle.x += particle.vx * delta; particle.y += particle.vy * delta; particle.vx *= .975; particle.vy *= .975; });
     this.particles = this.particles.filter((particle) => particle.life > 0);
@@ -573,12 +679,12 @@ class CyberCoreSorter {
     ctx.restore();
   }
   drawGates(ctx) {
-    const activeTop = TOP_GATES_BY_COUNT[difficultyFor(this.totalSorted).gateCount];
+    const activeTop = TOP_GATES_BY_COUNT[this.roundDifficulty().gateCount];
     this.gates.forEach((gate) => {
       const bottom = gate.id === BOTTOM_GATE_ID;
       const direction = bottom ? -1 : 1;
       const width = bottom ? Math.max(52, Math.min(112, this.width * .14)) : Math.max(36, Math.min(92, this.width * .09));
-      const lit = bottom || activeTop.includes(gate.id);
+      const lit = bottom || activeTop.includes(gate.id) || gate.state !== "idle";
       const warning = gate.state === "warning";
       ctx.save(); ctx.translate(gate.x, bottom ? this.arenaBottom : this.arenaTop + 1);
       ctx.fillStyle = lit ? "#221815" : "#1c1615"; ctx.strokeStyle = warning ? "#ffcc80" : lit ? "#ba875d" : "#5c4539"; ctx.lineWidth = 2;

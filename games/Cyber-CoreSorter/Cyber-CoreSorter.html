@@ -27,7 +27,10 @@
           <div class="hud-stat" aria-live="polite" aria-atomic="true"><small>SCORE</small><strong id="score">0</strong></div>
           <div class="hud-stat"><small>SÉRIE</small><strong id="combo">0</strong></div>
           <div class="hud-core" aria-hidden="true"><img src="assets/cyber-core-logo.png" alt="" width="44" height="44" /></div>
-          <div class="hud-stat"><small>NIVEAU</small><strong id="level">1</strong></div>
+          <div class="hud-stat">
+            <small>NIVEAU</small>
+            <div class="hud-level"><strong id="level">1</strong><span id="second-chance" class="second-chance hidden" role="img" aria-label="Seconde chance disponible" title="Seconde chance disponible">◇</span></div>
+          </div>
           <div class="hud-stat"><small>RECORD</small><strong id="best-score">0</strong></div>
         </header>
 
@@ -53,14 +56,23 @@
             <div class="rule magenta-rule"><img class="core-preview" data-core-sprite="magenta" src="assets/core-magenta.png" alt="" width="94" height="94" /><span><strong>MAGENTA À DROITE</strong><small>Clavier →</small></span></div>
           </div>
           <p class="warning"><span>!</span> Mauvais canal ou charge épuisée = explosion</p>
+          <fieldset id="difficulty-picker" class="difficulty-picker" aria-describedby="difficulty-hint">
+            <legend>Difficulté</legend>
+            <div class="difficulty-options">
+              <label><input type="radio" name="difficulty" value="relax" /><span>Détente</span></label>
+              <label><input type="radio" name="difficulty" value="arcade" checked /><span>Arcade</span></label>
+              <label><input type="radio" name="difficulty" value="expert" /><span>Expert</span></label>
+            </div>
+            <p id="difficulty-hint" class="difficulty-hint" aria-live="polite">Cadence classique, trappes en haut et en bas.</p>
+          </fieldset>
           <button id="btn-start" class="neon-btn" type="button">JOUER</button>
           <button id="btn-leaderboard" class="leaderboard-btn" type="button"><span aria-hidden="true">◇</span> CLASSEMENT LOCAL</button>
         </section>
 
-        <dialog id="leaderboard-dialog" class="leaderboard-dialog" aria-labelledby="leaderboard-title">
+        <dialog id="leaderboard-dialog" class="leaderboard-dialog" aria-labelledby="leaderboard-title leaderboard-difficulty">
           <div class="leaderboard-shell glass">
             <button id="btn-close-leaderboard" class="dialog-close" type="button" aria-label="Fermer le classement">×</button>
-            <p class="eyebrow">ARCHIVES DU RÉSEAU</p>
+            <p id="leaderboard-difficulty" class="eyebrow">MODE ARCADE</p>
             <h2 id="leaderboard-title">TOP 10</h2>
             <div class="leaderboard-head" aria-hidden="true"><span>RANG / PARTIE</span><span>SCORE</span></div>
             <ol id="leaderboard-list" class="leaderboard-list"></ol>
@@ -75,7 +87,7 @@
         </section>
 
         <section id="game-over-screen" class="panel glass hidden" aria-labelledby="game-over-title">
-          <p class="eyebrow danger">INCIDENT CRITIQUE</p><h2 id="game-over-title" class="neon-red">RUPTURE DE CONFINEMENT</h2>
+          <p id="result-difficulty" class="eyebrow danger">ARCADE · INCIDENT CRITIQUE</p><h2 id="game-over-title" class="neon-red">RUPTURE DE CONFINEMENT</h2>
           <p id="game-over-reason" class="game-over-reason">Un noyau a explosé.</p>
           <div class="results"><div><small>SCORE FINAL</small><strong id="final-score">0</strong></div><div><small>MEILLEURE SÉRIE</small><strong id="final-combo">0</strong></div></div>
           <p id="new-record" class="new-record hidden">NOUVEAU RECORD</p>
