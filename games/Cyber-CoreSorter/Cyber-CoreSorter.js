@@ -3,6 +3,9 @@
 const STORAGE_KEY = "francis_arcade_cyber_core_sorter_v2";
 const CORE_COLORS = Object.freeze({ cyan: "#5be6d6", magenta: "#ff7098" });
 const CORE_FUSE_X = Object.freeze({ cyan: .23, magenta: .14 });
+const BOTTOM_GATE_ID = 3;
+const GATE_WARNING_SECONDS = .42;
+const TOP_GATES_BY_COUNT = [[], [1], [0, 2], [0, 1, 2]];
 
 function difficultyFor(sorted) {
   const level = Math.min(12, 1 + Math.floor(sorted / 18));
@@ -161,15 +164,26 @@ class CyberCoreSorter {
     this.context.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
     this.layoutArena();
     this.cores.forEach((core) => {
+      core.radius = this.coreRadius;
       core.x = Math.max(core.radius, Math.min(this.width - core.radius, core.x * this.width / oldWidth));
-      core.y = Math.max(this.arenaTop + core.radius, Math.min(this.height - 65 - core.radius, core.y * this.height / oldHeight));
+      core.y = Math.max(this.topCoreY, Math.min(this.bottomCoreY, core.y * this.height / oldHeight));
     });
   }
   layoutArena() {
     const hud = this.elements.hud;
     const hudBottom = (hud.offsetTop + hud.offsetHeight) || (this.width <= 600 ? 130 : 140);
     this.arenaTop = Math.max(105, Math.min(hudBottom + 10, this.height - 185));
-    const positions = [.39, .5, .61];
+    const statusBottom = Number.parseFloat(getComputedStyle(this.elements["status-message"]).bottom) || 36;
+    this.arenaBottom = this.height - statusBottom - 54;
+    const topClearance = 16;
+    const bottomClearance = 15;
+    const minimumTravel = 24;
+    const preferredRadius = Math.max(25, Math.min(35, this.width * .045));
+    const radiusForHeight = Math.max(18, (this.arenaBottom - this.arenaTop - topClearance - bottomClearance - minimumTravel) / 2);
+    this.coreRadius = Math.min(preferredRadius, radiusForHeight);
+    this.topCoreY = this.arenaTop + this.coreRadius + topClearance;
+    this.bottomCoreY = Math.max(this.topCoreY + 1, this.arenaBottom - this.coreRadius - bottomClearance);
+    const positions = [.39, .5, .61, .5];
     if (!this.gates.length) this.gates = positions.map((ratio, id) => ({ id, x: this.width * ratio, open: 0, state: "idle", pending: 0, timer: 0 }));
     else this.gates.forEach((gate, index) => { gate.x = this.width * positions[index]; });
   }
@@ -184,6 +198,7 @@ class CyberCoreSorter {
     this.siloClock = 0; this.siloElectronStarts = { cyan: [], magenta: [] };
     this.siloClears = []; this.tickClock = 0; this.sinceLastSort = 99;
     this.gates.forEach((gate) => Object.assign(gate, { open: 0, state: "idle", pending: 0, timer: 0 }));
+    this.nextWaveFromBottom = false;
     this.nextId = 1; this.spawnClock = difficultyFor(0).spawnEvery; this.draggedId = null; this.keyboardId = null;
     this.lastTime = performance.now();
     this.hidePanels();
@@ -262,7 +277,7 @@ class CyberCoreSorter {
     if (!core) return;
     event.preventDefault(); const point = this.pointerPosition(event);
     core.x = Math.max(core.radius, Math.min(this.width - core.radius, point.x - core.offsetX));
-    core.y = Math.max(this.arenaTop + core.radius, Math.min(this.height - 48 - core.radius, point.y - core.offsetY));
+    core.y = Math.max(this.topCoreY, Math.min(this.bottomCoreY, point.y - core.offsetY));
   }
   pointerUp(event, cancelled = false) {
     if (this.draggedId === null) return;
@@ -291,19 +306,24 @@ class CyberCoreSorter {
 
   triggerWave() {
     const settings = difficultyFor(this.totalSorted);
-    const activeIndexes = settings.gateCount === 1 ? [1] : settings.gateCount === 2 ? [0, 2] : [0, 1, 2];
+    const activeIndexes = this.nextWaveFromBottom ? [BOTTOM_GATE_ID] : TOP_GATES_BY_COUNT[settings.gateCount];
     const idle = activeIndexes.filter((index) => this.gates[index].state === "idle");
     if (!idle.length) return false;
     const simultaneous = settings.level >= 3 && idle.length > 1 && Math.random() < .46;
     const chosen = simultaneous ? idle.sort(() => Math.random() - .5).slice(0, 2) : [idle[Math.floor(Math.random() * idle.length)]];
     chosen.forEach((index) => {
-      const gate = this.gates[index]; gate.state = "opening"; gate.pending = Math.random() < settings.burstChance ? 2 : 1; gate.timer = 0; this.audio.gate();
+      const gate = this.gates[index];
+      gate.state = "warning"; gate.timer = GATE_WARNING_SECONDS;
+      gate.pending = Math.random() < settings.burstChance ? 2 : 1;
+      this.audio.gate();
     });
+    this.nextWaveFromBottom = !this.nextWaveFromBottom;
     return true;
   }
   updateGates(delta) {
     this.gates.forEach((gate) => {
-      if (gate.state === "opening") { gate.open = Math.min(1, gate.open + delta * 3.5); if (gate.open >= 1) { gate.state = "releasing"; gate.timer = 0; } }
+      if (gate.state === "warning") { gate.timer -= delta; if (gate.timer <= 0) gate.state = "opening"; }
+      else if (gate.state === "opening") { gate.open = Math.min(1, gate.open + delta * 3.5); if (gate.open >= 1) { gate.state = "releasing"; gate.timer = 0; } }
       else if (gate.state === "releasing") {
         gate.timer -= delta;
         if (gate.timer <= 0 && gate.pending > 0 && this.cores.length < difficultyFor(this.totalSorted).maxActive) { this.spawnCore(gate.id); gate.pending--; gate.timer = .2; }
@@ -315,12 +335,17 @@ class CyberCoreSorter {
   spawnCore(gateIndex = 1) {
     const settings = difficultyFor(this.totalSorted);
     if (this.cores.length >= settings.maxActive) return;
-    const radius = Math.max(25, Math.min(35, this.width * .045));
     const gate = this.gates[gateIndex] || this.gates[1];
+    const fromBottom = gate.id === BOTTOM_GATE_ID;
     const x = gate.x + (Math.random() - .5) * 10;
-    const y = this.arenaTop + radius + 16;
+    const y = fromBottom ? this.bottomCoreY : this.topCoreY;
     const type = Math.random() < .5 ? "cyan" : "magenta";
-    this.cores.push({ id: this.nextId++, type, x, y, radius, vx: (Math.random() - .5) * 26, vy: settings.speed, remaining: settings.fuse, maxFuse: settings.fuse, phase: Math.random() * Math.PI * 2, dragging: false, offsetX: 0, offsetY: 0 });
+    this.cores.push({
+      id: this.nextId++, type, x, y, radius: this.coreRadius,
+      vx: (Math.random() - .5) * 26, vy: fromBottom ? -settings.speed : settings.speed,
+      remaining: settings.fuse, maxFuse: settings.fuse,
+      phase: Math.random() * Math.PI * 2, dragging: false, offsetX: 0, offsetY: 0,
+    });
     this.audio.spawn();
   }
   resolveCore(core, zone) {
@@ -408,8 +433,8 @@ class CyberCoreSorter {
           core.x += core.vx * delta; core.y += core.vy * delta; core.vy = Math.min(settings.speed * 1.25, core.vy + settings.speed * .08 * delta);
           const left = this.width * .31 + core.radius; const right = this.width * .69 - core.radius;
           if (core.x < left || core.x > right) { core.x = Math.max(left, Math.min(right, core.x)); core.vx *= -.85; }
-          if (core.y > this.height - 78 - core.radius) { core.y = this.height - 78 - core.radius; core.vy = -settings.speed * .52; }
-          if (core.y < this.arenaTop + core.radius + 16 && core.vy < 0) core.vy = settings.speed;
+          if (core.y > this.bottomCoreY) { core.y = this.bottomCoreY; core.vy = -settings.speed * .52; }
+          if (core.y < this.topCoreY) { core.y = this.topCoreY; core.vy = settings.speed; }
         }
         if (core.remaining <= 0 && !expired) expired = core;
       });
@@ -444,7 +469,7 @@ class CyberCoreSorter {
     const magentaGradient = ctx.createLinearGradient(rightEdge, 0, this.width, 0); magentaGradient.addColorStop(0, "#de526203"); magentaGradient.addColorStop(1, "#de526226");
     ctx.fillStyle = cyanGradient; ctx.fillRect(0, 0, leftEdge, this.height);
     ctx.fillStyle = magentaGradient; ctx.fillRect(rightEdge, 0, this.width - rightEdge, this.height);
-    const trackBottom = this.height - 55;
+    const trackBottom = this.arenaBottom + 12;
     const track = ctx.createLinearGradient(leftEdge, 0, rightEdge, 0);
     track.addColorStop(0, "#d0a07b05"); track.addColorStop(.5, "#d0a07b18"); track.addColorStop(1, "#d0a07b05");
     ctx.fillStyle = track; ctx.fillRect(leftEdge, this.arenaTop, rightEdge - leftEdge, Math.max(0, trackBottom - this.arenaTop));
@@ -454,17 +479,33 @@ class CyberCoreSorter {
     ctx.restore();
   }
   drawGates(ctx) {
-    const settings = difficultyFor(this.totalSorted); const active = settings.gateCount === 1 ? [1] : settings.gateCount === 2 ? [0,2] : [0,1,2];
+    const activeTop = TOP_GATES_BY_COUNT[difficultyFor(this.totalSorted).gateCount];
     this.gates.forEach((gate) => {
-      const width = Math.max(38, Math.min(92, this.width * .09)); const lit = active.includes(gate.id);
-      ctx.save(); ctx.translate(gate.x, this.arenaTop + 1);
-      ctx.fillStyle = lit ? "#221815" : "#1c1615"; ctx.strokeStyle = lit ? "#ba875d" : "#5c4539"; ctx.lineWidth = 2;
-      this.roundRect(ctx, -width / 2, -6, width, 23, 5); ctx.fill(); ctx.stroke();
-      ctx.clip();
+      const bottom = gate.id === BOTTOM_GATE_ID;
+      const direction = bottom ? -1 : 1;
+      const width = bottom ? Math.max(52, Math.min(112, this.width * .14)) : Math.max(36, Math.min(92, this.width * .09));
+      const lit = bottom || activeTop.includes(gate.id);
+      const warning = gate.state === "warning";
+      ctx.save(); ctx.translate(gate.x, bottom ? this.arenaBottom : this.arenaTop + 1);
+      ctx.fillStyle = lit ? "#221815" : "#1c1615"; ctx.strokeStyle = warning ? "#ffcc80" : lit ? "#ba875d" : "#5c4539"; ctx.lineWidth = 2;
+      this.roundRect(ctx, -width / 2, -11, width, 22, 5); ctx.fill(); ctx.stroke();
+      ctx.save(); ctx.clip();
       const separation = gate.open * width * .38;
       ctx.fillStyle = lit ? "#6b4738" : "#392c27";
-      ctx.fillRect(-width / 2 + 3 - separation, -3, width / 2 - 5, 17); ctx.fillRect(2 + separation, -3, width / 2 - 5, 17);
-      ctx.fillStyle = lit ? "#ffcc80" : "#5c4539"; ctx.fillRect(-2, 1, 4, 9);
+      ctx.fillRect(-width / 2 + 3 - separation, -8, width / 2 - 5, 16); ctx.fillRect(2 + separation, -8, width / 2 - 5, 16);
+      ctx.restore();
+
+      if (lit && gate.open < .25) {
+        ctx.strokeStyle = warning ? "#ffdb9c" : "#c59366"; ctx.lineCap = "round"; ctx.lineJoin = "round";
+        const markY = warning ? direction * 18 : 0;
+        const markSize = warning ? 7 : 4;
+        ctx.beginPath(); ctx.moveTo(-markSize, markY - direction * 3); ctx.lineTo(0, markY + direction * 3); ctx.lineTo(markSize, markY - direction * 3); ctx.stroke();
+        if (warning) {
+          const progress = this.reducedMotion.matches ? 1 : 1 - gate.timer / GATE_WARNING_SECONDS;
+          ctx.fillStyle = "#ffcc80";
+          ctx.fillRect(-width / 2 + 5, -2, (width - 10) * progress, 4);
+        }
+      }
       ctx.restore();
     });
   }
