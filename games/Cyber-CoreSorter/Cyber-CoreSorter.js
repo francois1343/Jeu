@@ -6,6 +6,14 @@ const CORE_FUSE_X = Object.freeze({ cyan: .23, magenta: .14 });
 const BOTTOM_GATE_ID = 3;
 const GATE_WARNING_SECONDS = .42;
 const TOP_GATES_BY_COUNT = [[], [1], [0, 2], [0, 1, 2]];
+const SILO_TYPES = ["cyan", "magenta"];
+const SILO_CAPACITY = 40;
+const SILO_ENTRY_SECONDS = .35;
+const SILO_CHARGE_SECONDS = .58;
+const SILO_PURGE_EFFECT_SECONDS = .88;
+const PURGE_REST_SECONDS = 3;
+const POINTS_EFFECT_SECONDS = .9;
+const FIRST_SORT_GOAL = 5;
 
 function difficultyFor(sorted) {
   const level = Math.min(12, 1 + Math.floor(sorted / 18));
@@ -68,7 +76,7 @@ class CyberCoreSorter {
     this.coreSprites = Object.fromEntries([...document.querySelectorAll("[data-core-sprite]")].map((image) => [image.dataset.coreSprite, image]));
     this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     this.elements = {};
-    ["hud", "score", "combo", "level", "best-score", "cyan-count", "magenta-count", "zone-labels", "status-message", "start-screen", "pause-screen", "game-over-screen", "game-over-reason", "final-score", "final-combo", "new-record", "btn-start", "btn-restart", "btn-menu", "btn-pause", "btn-resume", "btn-quit", "btn-sound", "btn-leaderboard", "btn-close-leaderboard", "leaderboard-dialog", "leaderboard-list", "leaderboard-empty"].forEach((id) => { this.elements[id] = document.getElementById(id); });
+    ["hud", "score", "combo", "level", "best-score", "cyan-count", "magenta-count", "zone-labels", "status-message", "sort-goal", "sort-goal-count", "sort-goal-progress", "start-screen", "pause-screen", "game-over-screen", "game-over-reason", "final-score", "final-combo", "new-record", "btn-start", "btn-restart", "btn-menu", "btn-pause", "btn-resume", "btn-quit", "btn-sound", "btn-leaderboard", "btn-close-leaderboard", "leaderboard-dialog", "leaderboard-list", "leaderboard-empty"].forEach((id) => { this.elements[id] = document.getElementById(id); });
 
     const saved = this.loadSettings();
     this.bestScore = saved.bestScore;
@@ -78,9 +86,9 @@ class CyberCoreSorter {
     this.width = 0; this.height = 0; this.ratio = 1;
     this.mode = "menu"; this.cores = []; this.particles = [];
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0;
-    this.sorted = { cyan: 0, magenta: 0 }; this.siloFill = { cyan: 0, magenta: 0 };
-    this.siloClock = 0; this.siloElectronStarts = { cyan: [], magenta: [] };
-    this.gates = []; this.siloClears = []; this.tickClock = 0; this.sinceLastSort = 99;
+    this.sorted = { cyan: 0, magenta: 0 };
+    this.resetSilos();
+    this.gates = []; this.tickClock = 0; this.sinceLastSort = 99;
     this.nextId = 1; this.spawnClock = 0; this.draggedId = null; this.keyboardId = null;
     this.lastTime = performance.now(); this.statusTimer = 0; this.wakeLock = null;
 
@@ -142,7 +150,7 @@ class CyberCoreSorter {
       const title = document.createElement("strong"); title.textContent = `NIVEAU ${entry.level} · ${entry.cores} NOYAUX`;
       const date = document.createElement("small"); date.textContent = entry.date ? new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(entry.date)) : "Ancien record";
       const points = document.createElement("div"); points.className = "leaderboard-points"; points.textContent = entry.score.toLocaleString("fr-FR");
-      const combo = document.createElement("small"); combo.textContent = `SÉRIE ×${entry.combo}`;
+      const combo = document.createElement("small"); combo.textContent = `SÉRIE DE ${entry.combo}`;
       meta.append(title, date); points.appendChild(combo); row.append(meta, points); list.appendChild(row);
     });
     this.elements["leaderboard-empty"].classList.toggle("hidden", this.leaderboard.length > 0);
@@ -187,6 +195,16 @@ class CyberCoreSorter {
     if (!this.gates.length) this.gates = positions.map((ratio, id) => ({ id, x: this.width * ratio, open: 0, state: "idle", pending: 0, timer: 0 }));
     else this.gates.forEach((gate, index) => { gate.x = this.width * positions[index]; });
   }
+  resetSilos() {
+    this.siloClock = 0;
+    this.siloFill = { cyan: 0, magenta: 0 };
+    this.siloGauge = { cyan: 0, magenta: 0 };
+    this.siloElectronStarts = { cyan: [], magenta: [] };
+    this.siloClears = { cyan: null, magenta: null };
+    this.depositEffects = [];
+    this.waveResumeAt = 0;
+    this.firstGoalAt = null;
+  }
   start() {
     if (["won", "lost", "abandoned"].includes(window.ArcadeGameSession?.state)) {
       window.ArcadeGameSession.replay();
@@ -194,11 +212,12 @@ class CyberCoreSorter {
     }
     this.audio.init(); this.requestWakeLock();
     this.mode = "running"; this.cores = []; this.particles = [];
-    this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0; this.sorted = { cyan: 0, magenta: 0 }; this.siloFill = { cyan: 0, magenta: 0 };
-    this.siloClock = 0; this.siloElectronStarts = { cyan: [], magenta: [] };
-    this.siloClears = []; this.tickClock = 0; this.sinceLastSort = 99;
+    this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0; this.sorted = { cyan: 0, magenta: 0 };
+    this.resetSilos();
+    this.tickClock = 0; this.sinceLastSort = 99;
     this.gates.forEach((gate) => Object.assign(gate, { open: 0, state: "idle", pending: 0, timer: 0 }));
     this.nextWaveFromBottom = false;
+    this.lastArrivalFromBottom = true;
     this.nextId = 1; this.spawnClock = difficultyFor(0).spawnEvery; this.draggedId = null; this.keyboardId = null;
     this.lastTime = performance.now();
     this.hidePanels();
@@ -206,6 +225,7 @@ class CyberCoreSorter {
     this.elements.hud.classList.remove("critical");
     this.layoutArena();
     this.elements["zone-labels"].classList.remove("hidden");
+    this.elements["sort-goal"].classList.remove("hidden");
     this.elements["btn-pause"].classList.remove("hidden");
     this.updateHUD(); this.showStatus("CONFINEMENT ACTIF", "good");
     window.ArcadeGameSession?.start?.({ game: "cyber-core-sorter", mode: "classic" });
@@ -223,8 +243,11 @@ class CyberCoreSorter {
   }
   showMenu() {
     this.mode = "menu"; this.cores = []; this.particles = []; this.draggedId = null; this.releaseWakeLock();
+    this.depositEffects = [];
+    this.hideStatus();
     this.hidePanels(); this.elements["start-screen"].classList.remove("hidden");
     this.elements.hud.classList.add("hidden"); this.elements.hud.classList.remove("critical"); this.elements["zone-labels"].classList.add("hidden"); this.elements["btn-pause"].classList.add("hidden");
+    this.elements["sort-goal"].classList.add("hidden");
   }
   hidePanels() { ["start-screen", "pause-screen", "game-over-screen"].forEach((id) => this.elements[id].classList.add("hidden")); }
   pause() {
@@ -346,6 +369,7 @@ class CyberCoreSorter {
       remaining: settings.fuse, maxFuse: settings.fuse,
       phase: Math.random() * Math.PI * 2, dragging: false, offsetX: 0, offsetY: 0,
     });
+    this.lastArrivalFromBottom = fromBottom;
     this.audio.spawn();
   }
   resolveCore(core, zone) {
@@ -358,22 +382,48 @@ class CyberCoreSorter {
     const oldLevel = difficultyFor(this.totalSorted).level;
     this.combo = this.sinceLastSort <= 2.35 ? this.combo + 1 : 1; this.sinceLastSort = 0; this.bestCombo = Math.max(this.bestCombo, this.combo);
     const multiplier = Math.min(5, 1 + Math.floor(this.combo / 5));
-    this.score += 100 * multiplier; this.totalSorted++; this.sorted[zone]++; this.siloFill[zone]++;
-    this.siloElectronStarts[zone][this.siloFill[zone] - 1] = this.siloClock;
-    this.createImplosion(core.x, core.y, CORE_COLORS[zone]); this.audio.drop(this.combo);
-    if (this.siloFill[zone] >= 40) {
-      const bonus = 4000 * multiplier; this.score += bonus; this.siloFill[zone] = 0; this.siloClears.push({ type: zone, life: 1.15, maxLife: 1.15 });
-      this.siloElectronStarts[zone].length = 0;
-      const siloX = zone === "cyan" ? this.width * .15 : this.width * .85; this.createSiloBurst(siloX, this.height * .55, CORE_COLORS[zone]);
-      this.showStatus(`SILO PURGÉ — COMBO +${bonus.toLocaleString("fr-FR")}`, "good"); this.audio.levelUp();
-    } else this.showStatus(this.combo >= 5 ? `SÉRIE ×${this.combo}` : "NOYAU CONFINÉ", "good");
+    const points = 100 * multiplier;
+    this.score += points; this.totalSorted++; this.sorted[zone]++; this.siloFill[zone]++;
+    const enterAt = this.siloClock + (this.reducedMotion.matches ? 0 : SILO_ENTRY_SECONDS);
+    this.siloElectronStarts[zone][this.siloFill[zone] - 1] = enterAt;
+    this.depositEffects.push({
+      type: zone, x: core.x / this.width, y: core.y / this.height, start: this.siloClock,
+      label: multiplier > 1 ? `+${points} · ×${multiplier}` : `+${points}`,
+    });
+    this.audio.drop(this.combo);
+
+    if (this.siloFill[zone] >= SILO_CAPACITY) this.purgeSilo(zone, 4000 * multiplier);
     const newLevel = difficultyFor(this.totalSorted).level;
-    if (newLevel > oldLevel) { this.audio.levelUp(); this.showStatus(`NIVEAU ${newLevel} — FRÉQUENCE ACCRUE`, "good"); }
+    if (this.totalSorted === FIRST_SORT_GOAL) {
+      this.firstGoalAt = this.siloClock;
+      this.audio.levelUp();
+      this.showStatus("PALIER ATTEINT", "reward", 1350);
+    } else if (newLevel > oldLevel && this.siloClock >= this.waveResumeAt) {
+      this.audio.levelUp();
+      this.showStatus(`NIVEAU ${newLevel} — FRÉQUENCE ACCRUE`, "good");
+    }
     this.updateHUD();
+  }
+  purgeSilo(type, bonus) {
+    const releaseAt = this.siloClock + (this.reducedMotion.matches ? 0 : SILO_CHARGE_SECONDS);
+    this.score += bonus;
+    this.siloClears[type] = {
+      electrons: this.siloElectronStarts[type], releaseAt, label: `+${bonus.toLocaleString("fr-FR")}`,
+    };
+    this.siloFill[type] = 0;
+    this.siloElectronStarts[type] = [];
+    this.waveResumeAt = releaseAt + PURGE_REST_SECONDS;
+    this.nextWaveFromBottom = !this.lastArrivalFromBottom;
+    this.gates.forEach((gate) => Object.assign(gate, {
+      state: gate.open > 0 ? "closing" : "idle", pending: 0, timer: 0,
+    }));
+    this.showStatus(`PURGE · RÉPIT ${PURGE_REST_SECONDS} S`, "reward", null);
   }
   endGame(reason) {
     if (this.mode !== "running") return;
     this.mode = "gameover"; this.draggedId = null; this.canvas.classList.remove("dragging"); this.elements.hud.classList.remove("critical"); this.audio.explode(); this.releaseWakeLock();
+    this.depositEffects = [];
+    this.hideStatus();
     document.getElementById("game-container").classList.remove("screen-shake"); void document.getElementById("game-container").offsetWidth; document.getElementById("game-container").classList.add("screen-shake");
     const previousBest = this.bestScore;
     this.bestScore = Math.max(this.bestScore, this.score); this.recordScore(); this.saveSettings(); this.updateHUD();
@@ -382,32 +432,40 @@ class CyberCoreSorter {
     this.elements["final-combo"].textContent = this.bestCombo.toLocaleString("fr-FR");
     this.elements["new-record"].classList.toggle("hidden", this.score <= previousBest || this.score === 0);
     this.elements["btn-pause"].classList.add("hidden");
+    this.elements["sort-goal"].classList.add("hidden");
     setTimeout(() => { if (this.mode === "gameover") this.elements["game-over-screen"].classList.remove("hidden"); }, 520);
     window.ArcadeGameSession?.lose?.({ score: this.score, bestCombo: this.bestCombo, level: difficultyFor(this.totalSorted).level, reason });
   }
   updateHUD() {
-    this.elements.score.textContent = this.score.toLocaleString("fr-FR");
-    this.elements.combo.textContent = `×${Math.max(1, this.combo)}`;
+    const formattedScore = this.score.toLocaleString("fr-FR");
+    if (this.elements.score.textContent !== formattedScore) this.elements.score.textContent = formattedScore;
+    this.elements.combo.textContent = this.combo;
     this.elements.level.textContent = difficultyFor(this.totalSorted).level;
     this.elements["best-score"].textContent = this.bestScore.toLocaleString("fr-FR");
-    this.elements["cyan-count"].textContent = `${this.siloFill.cyan} / 40`;
-    this.elements["magenta-count"].textContent = `${this.siloFill.magenta} / 40`;
+    SILO_TYPES.forEach((type) => this.updateSiloCount(type));
+    const goalProgress = Math.min(this.totalSorted, FIRST_SORT_GOAL);
+    this.elements["sort-goal-progress"].value = goalProgress;
+    this.elements["sort-goal-count"].textContent = `${goalProgress} / ${FIRST_SORT_GOAL}`;
+    this.elements["sort-goal"].classList.toggle("reached", goalProgress === FIRST_SORT_GOAL);
   }
-  showStatus(message, type = "") {
+  updateSiloCount(type) {
+    const fill = this.siloClears[type]?.electrons ? SILO_CAPACITY : this.siloFill[type];
+    this.elements[`${type}-count`].textContent = `${fill} / ${SILO_CAPACITY}`;
+  }
+  showStatus(message, type = "", duration = 900) {
+    this.hideStatus();
     const element = this.elements["status-message"];
     element.textContent = message; element.className = `status-message show ${type}`;
-    clearTimeout(this.statusTimer); this.statusTimer = setTimeout(() => { element.className = "status-message"; }, 900);
+    if (duration !== null) this.statusTimer = setTimeout(() => this.hideStatus(), duration);
+  }
+  hideStatus() {
+    clearTimeout(this.statusTimer);
+    this.elements["status-message"].classList.remove("show");
   }
   createExplosion(x, y, color) {
     for (let index = 0; index < 54; index++) {
       const angle = Math.random() * Math.PI * 2; const speed = 70 + Math.random() * 280;
       this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: .9 + Math.random() * .45, maxLife: 1.35, size: 2 + Math.random() * 7, color });
-    }
-  }
-  createImplosion(x, y, color) {
-    for (let index = 0; index < 14; index++) {
-      const angle = Math.random() * Math.PI * 2; const speed = 40 + Math.random() * 90;
-      this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: .38 + Math.random() * .28, maxLife: .66, size: 1 + Math.random() * 4, color });
     }
   }
   createSiloBurst(x, y, color) {
@@ -417,12 +475,47 @@ class CyberCoreSorter {
     }
   }
 
+  updateSiloEffects(delta) {
+    const clock = this.siloClock;
+    this.depositEffects = this.depositEffects.filter((effect) => clock - effect.start < POINTS_EFFECT_SECONDS);
+    if (this.waveResumeAt > 0 && clock >= this.waveResumeAt) {
+      this.waveResumeAt = 0;
+      this.hideStatus();
+    }
+    if (this.firstGoalAt !== null && clock - this.firstGoalAt >= 1.35) {
+      this.firstGoalAt = null;
+      this.elements["sort-goal"].classList.add("hidden");
+    }
+
+    SILO_TYPES.forEach((type) => {
+      const clear = this.siloClears[type];
+      if (clear?.electrons && clock >= clear.releaseAt) {
+        clear.electrons = null;
+        this.updateSiloCount(type);
+        if (!this.reducedMotion.matches) {
+          const { chamberX, chamberY, chamberW, chamberH } = this.siloLayout(type);
+          this.createSiloBurst(chamberX + chamberW / 2, chamberY + chamberH / 2, CORE_COLORS[type]);
+        }
+        this.audio.levelUp();
+      }
+      if (clear && clock - clear.releaseAt >= SILO_PURGE_EFFECT_SECONDS) this.siloClears[type] = null;
+
+      const reduced = this.reducedMotion.matches;
+      const entries = clear?.electrons || this.siloElectronStarts[type];
+      let target = clear?.electrons ? SILO_CAPACITY : this.siloFill[type];
+      while (!reduced && target > 0 && entries[target - 1] > clock) target--;
+      const distance = target - this.siloGauge[type];
+      if (reduced || Math.abs(distance) < .02) this.siloGauge[type] = target;
+      else this.siloGauge[type] += distance * Math.min(1, delta * (distance < 0 ? 13 : 10));
+    });
+  }
   update(delta) {
     if (this.mode === "running") {
       const settings = difficultyFor(this.totalSorted); this.sinceLastSort += delta;
       this.siloClock += delta;
+      this.updateSiloEffects(delta);
       this.spawnClock = Math.min(settings.spawnEvery, this.spawnClock + delta * 1000);
-      if (this.spawnClock >= settings.spawnEvery && this.cores.length < settings.maxActive && this.triggerWave()) this.spawnClock = 0;
+      if (this.siloClock >= this.waveResumeAt && this.spawnClock >= settings.spawnEvery && this.cores.length < settings.maxActive && this.triggerWave()) this.spawnClock = 0;
       this.updateGates(delta);
       let expired = null;
       this.cores.forEach((core) => {
@@ -447,7 +540,6 @@ class CyberCoreSorter {
       if (this.sinceLastSort > 2.8 && this.combo) { this.combo = 0; this.updateHUD(); }
       if (expired) { this.createExplosion(expired.x, expired.y, CORE_COLORS[expired.type]); this.endGame("La charge d'un noyau a atteint sa masse critique."); }
     }
-    this.siloClears.forEach((effect) => { effect.life -= delta; }); this.siloClears = this.siloClears.filter((effect) => effect.life > 0);
     this.particles.forEach((particle) => { particle.life -= delta; particle.x += particle.vx * delta; particle.y += particle.vy * delta; particle.vx *= .975; particle.vy *= .975; });
     this.particles = this.particles.filter((particle) => particle.life > 0);
   }
@@ -460,8 +552,10 @@ class CyberCoreSorter {
     const ctx = this.context; ctx.clearRect(0, 0, this.width, this.height);
     this.drawArena(ctx, time);
     this.drawSilos(ctx, time); this.drawGates(ctx);
+    this.drawDeposits(ctx);
     this.cores.forEach((core) => this.drawCore(ctx, core));
     this.drawParticles(ctx);
+    this.drawPurgeBonuses(ctx);
   }
   drawArena(ctx, time) {
     const leftEdge = this.width * .29; const rightEdge = this.width * .71;
@@ -509,22 +603,39 @@ class CyberCoreSorter {
       ctx.restore();
     });
   }
+  siloLayout(type) {
+    const top = Math.min(142, this.height * .21);
+    const bottom = this.height - 68;
+    const height = Math.max(170, bottom - top);
+    const siloWidth = Math.max(82, this.width * .255 - 18);
+    const isCyan = type === "cyan";
+    const x = isCyan ? 10 : this.width - siloWidth - 10;
+    return {
+      x, top, bottom, height, siloWidth, isCyan,
+      hatchX: isCyan ? x + siloWidth - 2 : x + 2, intakeY: top + 72,
+      chamberX: x + 13, chamberY: top + 39, chamberW: siloWidth - 26, chamberH: height - 70,
+    };
+  }
   drawSilos(ctx, time) {
-    const top = Math.min(142, this.height * .21); const bottom = this.height - 68; const height = Math.max(170, bottom - top); const siloWidth = Math.max(82, this.width * .255 - 18);
-    ["cyan", "magenta"].forEach((type) => {
-      const isCyan = type === "cyan"; const x = isCyan ? 10 : this.width - siloWidth - 10; const color = CORE_COLORS[type]; const fill = this.siloFill[type];
-      const chamberX = x + 13; const chamberY = top + 39; const chamberW = siloWidth - 26; const chamberH = height - 70;
+    SILO_TYPES.forEach((type) => {
+      const { x, top, bottom, height, siloWidth, isCyan, hatchX, intakeY, chamberX, chamberY, chamberW, chamberH } = this.siloLayout(type);
+      const color = CORE_COLORS[type];
+      const clear = this.siloClears[type];
+      const fill = clear?.electrons ? SILO_CAPACITY : this.siloFill[type];
+      const entries = clear?.electrons || this.siloElectronStarts[type];
+      const gauge = this.siloGauge[type] / SILO_CAPACITY;
       ctx.save();
 
       // Tuyau d'admission et trappe circulaire dirigés vers la piste centrale.
-      const intakeY = top + 72; const hatchX = isCyan ? x + siloWidth - 2 : x + 2; const pipeEnd = isCyan ? this.width * .292 : this.width * .708;
-      const lastEntry = this.siloElectronStarts[type][fill - 1];
-      const accepting = !this.reducedMotion.matches && lastEntry !== undefined && this.siloClock - lastEntry < .24;
+      const pipeEnd = isCyan ? this.width * .292 : this.width * .708;
+      const entryAge = this.siloClock - (entries[fill - 1] ?? -1);
+      const intakePulse = !this.reducedMotion.matches && entryAge >= -.08 ? Math.max(0, 1 - Math.abs(entryAge) / .32) : 0;
+      const accepting = intakePulse > 0;
       ctx.strokeStyle = "#624b3d"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
       ctx.strokeStyle = accepting ? color : `${color}66`; ctx.lineWidth = accepting ? 4 : 3; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
       ctx.fillStyle = "#101a25"; ctx.strokeStyle = "#71889b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(hatchX, intakeY, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       const hatchPulse = this.reducedMotion.matches ? 0 : Math.sin(time * 2.2) * 1.5;
-      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hatchX, intakeY, 11 + hatchPulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = accepting ? "#ffe8c9" : color; ctx.lineWidth = 2 + intakePulse * 2; ctx.beginPath(); ctx.arc(hatchX, intakeY, 11 + hatchPulse + intakePulse * 3, 0, Math.PI * 2); ctx.stroke();
 
       // Châssis blindé extérieur et pieds du silo.
       ctx.fillStyle = "#211a18f0"; ctx.strokeStyle = "#886954"; ctx.lineWidth = 4; this.roundRect(ctx, x, top, siloWidth, height, 22); ctx.fill(); ctx.stroke();
@@ -535,15 +646,25 @@ class CyberCoreSorter {
       const glass = ctx.createLinearGradient(chamberX, 0, chamberX + chamberW, 0); glass.addColorStop(0, `${color}18`); glass.addColorStop(.28, "rgba(220,245,255,.08)"); glass.addColorStop(.48, "rgba(255,255,255,.015)"); glass.addColorStop(1, `${color}12`);
       ctx.fillStyle = glass; ctx.strokeStyle = `${color}88`; ctx.lineWidth = 2; this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, 13); ctx.fill(); ctx.stroke();
       ctx.save(); this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, 13); ctx.clip();
-      const energyTop = chamberY + chamberH * (1 - fill / 40); const energy = ctx.createLinearGradient(0, energyTop, 0, chamberY + chamberH); energy.addColorStop(0, `${color}22`); energy.addColorStop(1, `${color}55`); ctx.fillStyle = energy; ctx.fillRect(chamberX, energyTop, chamberW, chamberY + chamberH - energyTop);
+      const energyTop = chamberY + chamberH * (1 - gauge); const energy = ctx.createLinearGradient(0, energyTop, 0, chamberY + chamberH); energy.addColorStop(0, `${color}22`); energy.addColorStop(1, `${color}55`); ctx.fillStyle = energy; ctx.fillRect(chamberX, energyTop, chamberW, chamberY + chamberH - energyTop);
       ctx.globalAlpha = .13; ctx.strokeStyle = color; ctx.lineWidth = 1; for (let line = chamberY + 13; line < chamberY + chamberH; line += 17) { ctx.beginPath(); ctx.moveTo(chamberX, line); ctx.lineTo(chamberX + chamberW, line - 7); ctx.stroke(); }
       ctx.globalAlpha = 1;
-      this.drawSiloElectrons(ctx, type, chamberX, chamberY, chamberW, chamberH, intakeY);
+      this.drawSiloElectrons(ctx, type, chamberX, chamberY, chamberW, chamberH, intakeY, fill, entries);
+      if (clear) this.drawSiloPurge(ctx, clear, color, chamberX, chamberY, chamberW, chamberH);
       ctx.restore();
       ctx.fillStyle = "rgba(255,255,255,.15)"; this.roundRect(ctx, chamberX + 7, chamberY + 8, Math.max(3, chamberW * .045), chamberH - 18, 3); ctx.fill();
 
       // Jauge verticale, plaque technique et boulons d'armature.
-      const gaugeX = isCyan ? x + siloWidth - 8 : x + 4; ctx.fillStyle = "#071018"; ctx.fillRect(gaugeX, chamberY + 8, 4, chamberH - 16); ctx.fillStyle = color; ctx.fillRect(gaugeX, chamberY + 8 + (chamberH - 16) * (1 - fill / 40), 4, (chamberH - 16) * fill / 40);
+      const gaugeX = isCyan ? x + siloWidth - 8 : x + 4;
+      const gaugeHeight = chamberH - 16;
+      const gaugeTop = chamberY + 8 + gaugeHeight * (1 - gauge);
+      ctx.fillStyle = "#071018"; ctx.fillRect(gaugeX, chamberY + 8, 4, gaugeHeight);
+      ctx.fillStyle = color; ctx.fillRect(gaugeX, gaugeTop, 4, gaugeHeight * gauge);
+      if (accepting) {
+        ctx.globalAlpha = intakePulse;
+        ctx.fillStyle = "#ffe8c9"; ctx.fillRect(gaugeX - 1, gaugeTop - 2, 6, 4);
+        ctx.globalAlpha = 1;
+      }
       ctx.save(); ctx.translate(x + siloWidth / 2, top + 22);
       ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round";
       ctx.beginPath();
@@ -555,13 +676,10 @@ class CyberCoreSorter {
       ctx.stroke(); ctx.restore();
       [[x+10,top+12],[x+siloWidth-10,top+12],[x+10,bottom-10],[x+siloWidth-10,bottom-10]].forEach(([boltX,boltY]) => { ctx.fillStyle = "#9fb0bd"; ctx.beginPath(); ctx.arc(boltX,boltY,2.2,0,Math.PI*2); ctx.fill(); });
 
-      const clear = this.siloClears.find((effect) => effect.type === type);
-      if (clear) { const alpha = clear.life / clear.maxLife; ctx.globalAlpha = alpha; ctx.fillStyle = "#fff"; ctx.shadowColor = color; ctx.shadowBlur = 45; ctx.fillRect(chamberX + chamberW * .43, chamberY, chamberW * .14, chamberH); ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x + siloWidth / 2, chamberY + chamberH / 2, (1 - alpha) * siloWidth * .7, 0, Math.PI * 2); ctx.stroke(); }
       ctx.restore();
     });
   }
-  drawSiloElectrons(ctx, type, x, y, width, height, intakeY) {
-    const fill = this.siloFill[type];
+  drawSiloElectrons(ctx, type, x, y, width, height, intakeY, fill, starts) {
     if (!fill) return;
 
     const color = CORE_COLORS[type];
@@ -571,17 +689,17 @@ class CyberCoreSorter {
     const padding = radius * 2 + 2;
     const intakeX = type === "cyan" ? x + width - padding : x + padding;
     const phaseOffset = type === "cyan" ? .2 : 1.6;
-    const starts = this.siloElectronStarts[type];
     ctx.lineWidth = 1.5;
     ctx.lineCap = "round";
     ctx.strokeStyle = `${color}66`;
 
     for (let index = 0; index < fill; index++) {
+      const age = clock - (starts[index] ?? -1);
+      if (!reduceMotion && age < 0) continue;
       const phaseX = phaseOffset + index * 2.4 + clock * (.78 + index % 5 * .13);
       const phaseY = phaseOffset + index * 1.9 + clock * (.45 + index % 7 * .07);
       const roamX = x + width / 2 + (width / 2 - padding) * (.78 * Math.cos(phaseX) + .2 * Math.sin(phaseY));
       const roamY = y + height / 2 + (height / 2 - padding) * Math.sin(phaseY);
-      const age = clock - (starts[index] ?? -1);
       const entry = reduceMotion ? 1 : Math.min(1, age / .55);
       const progress = entry * (2 - entry);
       const px = intakeX + (roamX - intakeX) * progress;
@@ -600,7 +718,96 @@ class CyberCoreSorter {
       ctx.beginPath(); ctx.arc(px, py, radius * .46, 0, Math.PI * 2); ctx.fill();
     }
   }
+  drawSiloPurge(ctx, clear, color, x, y, width, height) {
+    const age = this.siloClock - clear.releaseAt;
+    ctx.save();
+    if (age < 0) {
+      const charge = 1 + age / SILO_CHARGE_SECONDS;
+      ctx.globalAlpha = .25 + charge * .65;
+      ctx.strokeStyle = "#ffcf87"; ctx.lineWidth = 2 + charge * 3;
+      this.roundRect(ctx, x + 2, y + 2, width - 4, height - 4, 12); ctx.stroke();
+    } else if (!this.reducedMotion.matches) {
+      const phase = Math.min(1, age / SILO_PURGE_EFFECT_SECONDS);
+      const sweepY = y + height * (1 - phase);
+      const sweep = ctx.createLinearGradient(0, sweepY - 34, 0, sweepY + 34);
+      sweep.addColorStop(0, `${color}00`); sweep.addColorStop(.5, "#ffefd1e8"); sweep.addColorStop(1, `${color}00`);
+      ctx.globalAlpha = 1 - phase * .62;
+      ctx.fillStyle = sweep; ctx.fillRect(x, sweepY - 34, width, 68);
+    }
+    ctx.restore();
+  }
+  drawPurgeBonuses(ctx) {
+    SILO_TYPES.forEach((type) => {
+      const clear = this.siloClears[type];
+      if (!clear || this.siloClock < clear.releaseAt) return;
+      const { chamberX, chamberY, chamberW, chamberH } = this.siloLayout(type);
+      const x = chamberX + chamberW / 2;
+      const y = chamberY + chamberH / 2;
+      const age = this.siloClock - clear.releaseAt;
+      ctx.save();
+      ctx.font = "800 14px Orbitron";
+      const width = Math.min(chamberW - 8, ctx.measureText(clear.label).width + 16);
+      ctx.globalAlpha = this.reducedMotion.matches ? 1 : Math.min(1, (SILO_PURGE_EFFECT_SECONDS - age) * 4);
+      this.drawPointsBadge(ctx, clear.label, x, y, width, "#ffce82");
+      ctx.restore();
+    });
+  }
+  drawDeposits(ctx) {
+    const reduceMotion = this.reducedMotion.matches;
+    const labels = [];
+    for (let index = this.depositEffects.length - 1; index >= 0; index--) {
+      const effect = this.depositEffects[index];
+      const age = this.siloClock - effect.start;
+      const color = CORE_COLORS[effect.type];
+      const x = effect.x * this.width;
+      const y = effect.y * this.height;
+
+      if (!reduceMotion && age < SILO_ENTRY_SECONDS) {
+        const { hatchX, intakeY } = this.siloLayout(effect.type);
+        const progress = age / SILO_ENTRY_SECONDS;
+        const pull = progress * progress * (3 - 2 * progress);
+        const px = x + (hatchX - x) * pull;
+        const py = y + (intakeY - y) * pull - Math.sin(Math.PI * pull) * 15;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate((effect.type === "cyan" ? -1 : 1) * pull * .48);
+        ctx.globalAlpha = 1 - Math.pow(progress, 4);
+        this.drawCoreSprite(ctx, effect.type, this.coreRadius * (1 - pull * .76));
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.font = `800 ${this.width <= 600 ? 12 : 14}px Orbitron`;
+      const width = ctx.measureText(effect.label).width + 16;
+      const labelX = Math.max(width / 2 + 5, Math.min(this.width - width / 2 - 5, x));
+      const rise = reduceMotion ? 0 : age * 32;
+      const labelY = Math.max(this.arenaTop + 16, y - this.coreRadius - 11 - rise);
+      const overlaps = labels.some((label) => Math.abs(label.x - labelX) < (label.width + width) / 2 + 3 && Math.abs(label.y - labelY) < 26);
+      if (!overlaps) {
+        ctx.globalAlpha = reduceMotion ? 1 : Math.min(1, (POINTS_EFFECT_SECONDS - age) * 4);
+        this.drawPointsBadge(ctx, effect.label, labelX, labelY, width, color);
+        labels.push({ x: labelX, y: labelY, width });
+      }
+      ctx.restore();
+    }
+  }
+  drawPointsBadge(ctx, label, x, y, width, color) {
+    ctx.fillStyle = "#211917f5"; ctx.strokeStyle = color; ctx.lineWidth = 1.25;
+    this.roundRect(ctx, x - width / 2, y - 12, width, 24, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#fff1dc"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(label, x, y, width - 10);
+  }
   roundRect(ctx, x, y, width, height, radius) { ctx.beginPath(); ctx.moveTo(x+radius,y); ctx.arcTo(x+width,y,x+width,y+height,radius); ctx.arcTo(x+width,y+height,x,y+height,radius); ctx.arcTo(x,y+height,x,y,radius); ctx.arcTo(x,y,x+width,y,radius); ctx.closePath(); }
+  drawCoreSprite(ctx, type, radius) {
+    const size = radius * 2.42;
+    const sprite = this.coreSprites[type];
+    if (sprite?.complete && sprite.naturalWidth) {
+      ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    } else {
+      ctx.fillStyle = "#28201e"; ctx.strokeStyle = CORE_COLORS[type];
+      ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
   drawCore(ctx, core) {
     const { type, radius } = core;
     const color = CORE_COLORS[type];
@@ -612,7 +819,6 @@ class CyberCoreSorter {
     const sway = animate ? Math.sin(step) : 0;
     const lift = core.dragging ? 4 : 0;
     const squash = 1 + sway * (critical ? .08 : .035);
-    const size = radius * 2.42;
     ctx.save();
     ctx.translate(core.x, core.y);
 
@@ -629,13 +835,7 @@ class CyberCoreSorter {
     ctx.translate(0, sway * radius * .07 - lift);
     ctx.rotate(sway * (critical ? .14 : .075));
     ctx.scale(squash, 1 / squash);
-    const sprite = this.coreSprites[type];
-    if (sprite?.complete && sprite.naturalWidth) {
-      ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
-    } else {
-      ctx.fillStyle = "#28201e"; ctx.strokeStyle = color;
-      ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    }
+    this.drawCoreSprite(ctx, type, radius);
 
     const fuseX = radius * CORE_FUSE_X[type];
     const fuseY = -radius * 1.05;

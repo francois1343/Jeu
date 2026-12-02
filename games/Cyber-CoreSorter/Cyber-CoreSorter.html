@@ -24,8 +24,8 @@
       <canvas id="gameCanvas" aria-label="Zone de tri des noyaux cyan et magenta"></canvas>
       <div id="ui-layer">
         <header id="hud" class="hud hidden" aria-label="Informations de partie">
-          <div class="hud-stat"><small>SCORE</small><strong id="score">0</strong></div>
-          <div class="hud-stat"><small>COMBO</small><strong id="combo">×1</strong></div>
+          <div class="hud-stat" aria-live="polite" aria-atomic="true"><small>SCORE</small><strong id="score">0</strong></div>
+          <div class="hud-stat"><small>SÉRIE</small><strong id="combo">0</strong></div>
           <div class="hud-core" aria-hidden="true"><img src="assets/cyber-core-logo.png" alt="" width="44" height="44" /></div>
           <div class="hud-stat"><small>NIVEAU</small><strong id="level">1</strong></div>
           <div class="hud-stat"><small>RECORD</small><strong id="best-score">0</strong></div>
@@ -36,6 +36,11 @@
           <div class="zone-label magenta"><strong>SILO MAGENTA</strong><small id="magenta-count">0 / 40</small><span>▶</span></div>
         </div>
         <div id="status-message" class="status-message" role="status" aria-live="polite"></div>
+        <div id="sort-goal" class="sort-goal hidden">
+          <span id="sort-goal-label">Palier de tri</span>
+          <strong id="sort-goal-count" aria-hidden="true">0 / 5</strong>
+          <progress id="sort-goal-progress" value="0" max="5" aria-labelledby="sort-goal-label"></progress>
+        </div>
 
         <section id="start-screen" class="panel glass" aria-labelledby="title">
           <div class="brand-lockup">
