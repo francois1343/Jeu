@@ -17,6 +17,8 @@ const SILO_PURGE_EFFECT_SECONDS = .88;
 const PURGE_REST_SECONDS = 3;
 const POINTS_EFFECT_SECONDS = .9;
 const FIRST_SORT_GOAL = 5;
+const LEVEL_TRANSITION_SECONDS = 1.05;
+const REACTOR_COLORS = ["#d99b69", "#ffba68", "#ff905e", "#ff6d54"];
 const DIFFICULTIES = {
   relax: {
     name: "Détente", description: "Mèches longues et une seconde chance.",
@@ -131,12 +133,19 @@ class CyberCoreSorter {
     const savedDifficulty = saved?.difficulty;
     this.difficultyKey = typeof savedDifficulty === "string" && Object.hasOwn(DIFFICULTIES, savedDifficulty) ? savedDifficulty : "arcade";
     this.records = Object.fromEntries(Object.keys(DIFFICULTIES).map((key) => [key, loadRecords(key)]));
+    this.workshop = new SorterWorkshop(this.canvas.parentElement, readStorage, writeStorage);
+    const history = Object.values(this.records).flatMap(({ leaderboard }) => leaderboard);
+    this.workshop.advance("sorts", Math.max(0, ...history.map((entry) => entry.cores)));
+    this.workshop.advance("level", Math.max(1, ...history.map((entry) => entry.level)));
     this.secondChance = false;
     const savedMuted = saved?.muted ?? readStorage(LEGACY_STORAGE_KEY)?.muted;
     const sharedSound = window.ArcadeGamePreferences?.get?.().sound;
     this.audio = new AudioEngine(typeof sharedSound === "boolean" ? !sharedSound : Boolean(savedMuted));
     this.width = 0; this.height = 0; this.ratio = 1;
     this.mode = "menu"; this.cores = []; this.particles = [];
+    this.blastWaves = [];
+    this.visualLevel = 1;
+    this.levelTransition = null;
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0;
     this.sorted = { cyan: 0, magenta: 0 };
     this.resetSilos();
@@ -287,6 +296,9 @@ class CyberCoreSorter {
     }
     this.audio.init(); this.requestWakeLock();
     this.mode = "running"; this.cores = []; this.particles = [];
+    this.blastWaves = [];
+    this.visualLevel = 1;
+    this.levelTransition = null;
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.totalSorted = 0; this.sorted = { cyan: 0, magenta: 0 };
     this.secondChance = DIFFICULTIES[this.difficultyKey].secondChance;
     this.resetSilos();
@@ -320,6 +332,8 @@ class CyberCoreSorter {
   }
   showMenu() {
     this.mode = "menu"; this.cores = []; this.particles = []; this.draggedId = null; this.releaseWakeLock();
+    this.blastWaves = [];
+    this.levelTransition = null;
     this.depositEffects = [];
     this.hideStatus();
     this.hidePanels(); this.elements["start-screen"].classList.remove("hidden");
@@ -470,6 +484,7 @@ class CyberCoreSorter {
     const multiplier = Math.min(5, 1 + Math.floor(this.combo / 5));
     const points = 100 * multiplier;
     this.score += points; this.totalSorted++; this.sorted[zone]++; this.siloFill[zone]++;
+    const shellUnlocked = this.workshop.advance("sorts", this.totalSorted);
     const enterAt = this.siloClock + (this.reducedMotion.matches ? 0 : SILO_ENTRY_SECONDS);
     this.siloElectronStarts[zone][this.siloFill[zone] - 1] = enterAt;
     this.depositEffects.push({
@@ -483,16 +498,24 @@ class CyberCoreSorter {
     if (this.totalSorted === FIRST_SORT_GOAL) {
       this.firstGoalAt = this.siloClock;
       this.audio.levelUp();
-      this.showStatus("PALIER ATTEINT", "reward", 1350);
-    } else if (newLevel > oldLevel && this.siloClock >= this.waveResumeAt) {
-      this.audio.levelUp();
-      this.showStatus(`NIVEAU ${newLevel} — FRÉQUENCE ACCRUE`, "good");
+      this.showStatus(shellUnlocked ? "PALIER · COQUES COURSE" : "PALIER ATTEINT", "reward", 1350);
+    }
+    if (newLevel > oldLevel) {
+      const effectUnlocked = this.workshop.advance("level", newLevel);
+      this.visualLevel = newLevel;
+      this.levelTransition = this.reducedMotion.matches ? null : { age: 0 };
+      if (this.siloClock >= this.waveResumeAt) {
+        this.audio.levelUp();
+        if (effectUnlocked) this.showStatus("ONDES DÉBLOQUÉES", "reward", 1350);
+        else if (!this.levelTransition) this.showStatus(`NIVEAU ${newLevel}`, "good");
+      }
     }
     this.updateHUD();
   }
   purgeSilo(type, bonus) {
     const releaseAt = this.siloClock + (this.reducedMotion.matches ? 0 : SILO_CHARGE_SECONDS);
     this.score += bonus;
+    const themeUnlocked = this.workshop.advance("purge", 1);
     this.siloClears[type] = {
       electrons: this.siloElectronStarts[type], releaseAt, label: `+${bonus.toLocaleString("fr-FR")}`,
     };
@@ -503,10 +526,10 @@ class CyberCoreSorter {
     this.gates.forEach((gate) => Object.assign(gate, {
       state: gate.open > 0 ? "closing" : "idle", pending: 0, timer: 0,
     }));
-    this.showStatus(`PURGE · RÉPIT ${PURGE_REST_SECONDS} S`, "reward", null);
+    this.showStatus(`${themeUnlocked ? "FORGE DÉBLOQUÉE" : "PURGE"} · RÉPIT ${PURGE_REST_SECONDS} S`, "reward", null);
   }
   failCore(core, reason) {
-    this.createExplosion(core.x, core.y, CORE_COLORS[core.type]);
+    this.createBlast(core.x, core.y, CORE_COLORS[core.type]);
     if (!this.secondChance) {
       this.endGame(reason);
       return;
@@ -527,6 +550,7 @@ class CyberCoreSorter {
   endGame(reason) {
     if (this.mode !== "running") return;
     this.mode = "gameover"; this.draggedId = null; this.canvas.classList.remove("dragging"); this.elements.hud.classList.remove("critical"); this.audio.explode(); this.releaseWakeLock();
+    this.levelTransition = null;
     this.depositEffects = [];
     this.hideStatus();
     document.getElementById("game-container").classList.remove("screen-shake"); void document.getElementById("game-container").offsetWidth; document.getElementById("game-container").classList.add("screen-shake");
@@ -545,7 +569,8 @@ class CyberCoreSorter {
     const formattedScore = this.score.toLocaleString("fr-FR");
     if (this.elements.score.textContent !== formattedScore) this.elements.score.textContent = formattedScore;
     this.elements.combo.textContent = this.combo;
-    this.elements.level.textContent = this.roundDifficulty().level;
+    const level = String(this.roundDifficulty().level);
+    if (this.elements.level.textContent !== level) this.elements.level.textContent = level;
     this.elements["best-score"].textContent = this.records[this.difficultyKey].bestScore.toLocaleString("fr-FR");
     this.elements["second-chance"].classList.toggle("hidden", !this.secondChance);
     SILO_TYPES.forEach((type) => this.updateSiloCount(type));
@@ -568,16 +593,16 @@ class CyberCoreSorter {
     clearTimeout(this.statusTimer);
     this.elements["status-message"].classList.remove("show");
   }
-  createExplosion(x, y, color) {
-    for (let index = 0; index < 54; index++) {
-      const angle = Math.random() * Math.PI * 2; const speed = 70 + Math.random() * 280;
-      this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: .9 + Math.random() * .45, maxLife: 1.35, size: 2 + Math.random() * 7, color });
-    }
-  }
-  createSiloBurst(x, y, color) {
-    for (let index = 0; index < 70; index++) {
-      const angle = Math.random() * Math.PI * 2; const speed = 90 + Math.random() * 330;
-      this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: .8 + Math.random() * .7, maxLife: 1.5, size: 2 + Math.random() * 6, color });
+  createBlast(x, y, color, purge = false) {
+    const pulse = this.workshop.equipment.effect === "pulse" && !this.reducedMotion.matches;
+    if (pulse) this.blastWaves.push({ x, y, color, life: .8, radius: purge ? 130 : 110 });
+    const count = pulse ? 26 : purge ? 70 : 54;
+    for (let index = 0; index < count; index++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = purge ? 90 + Math.random() * 330 : 70 + Math.random() * 280;
+      const life = purge ? .8 + Math.random() * .7 : .9 + Math.random() * .45;
+      const size = 2 + Math.random() * (pulse ? 4 : purge ? 6 : 7);
+      this.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life, maxLife: purge ? 1.5 : 1.35, size, color, pulse });
     }
   }
 
@@ -600,7 +625,7 @@ class CyberCoreSorter {
         this.updateSiloCount(type);
         if (!this.reducedMotion.matches) {
           const { chamberX, chamberY, chamberW, chamberH } = this.siloLayout(type);
-          this.createSiloBurst(chamberX + chamberW / 2, chamberY + chamberH / 2, CORE_COLORS[type]);
+          this.createBlast(chamberX + chamberW / 2, chamberY + chamberH / 2, CORE_COLORS[type], true);
         }
         this.audio.levelUp();
       }
@@ -617,6 +642,12 @@ class CyberCoreSorter {
   }
   update(delta) {
     if (this.mode === "running") {
+      if (this.levelTransition) {
+        this.levelTransition.age += delta;
+        const progress = this.levelTransition.age / LEVEL_TRANSITION_SECONDS;
+        if (progress >= 1 || this.reducedMotion.matches) this.levelTransition = null;
+        else delta *= .32 + .68 * progress * progress;
+      }
       const settings = this.roundDifficulty(); this.sinceLastSort += delta;
       this.siloClock += delta;
       this.updateSiloEffects(delta);
@@ -648,6 +679,8 @@ class CyberCoreSorter {
     }
     this.particles.forEach((particle) => { particle.life -= delta; particle.x += particle.vx * delta; particle.y += particle.vy * delta; particle.vx *= .975; particle.vy *= .975; });
     this.particles = this.particles.filter((particle) => particle.life > 0);
+    this.blastWaves.forEach((wave) => { wave.life -= delta; });
+    this.blastWaves = this.blastWaves.filter((wave) => wave.life > 0);
   }
   loop(time) {
     const delta = Math.min(.04, Math.max(0, (time - this.lastTime) / 1000)); this.lastTime = time;
@@ -657,6 +690,7 @@ class CyberCoreSorter {
   render(time) {
     const ctx = this.context; ctx.clearRect(0, 0, this.width, this.height);
     this.drawArena(ctx, time);
+    this.drawReactor(ctx);
     this.drawSilos(ctx, time); this.drawGates(ctx);
     this.drawDeposits(ctx);
     this.cores.forEach((core) => this.drawCore(ctx, core));
@@ -676,6 +710,115 @@ class CyberCoreSorter {
     ctx.save(); ctx.setLineDash([8, 12]); ctx.lineDashOffset = this.reducedMotion.matches ? 0 : -time * 14; ctx.lineWidth = 2;
     ctx.strokeStyle = "#5be6d66b"; ctx.beginPath(); ctx.moveTo(leftEdge, this.arenaTop); ctx.lineTo(leftEdge, trackBottom); ctx.stroke();
     ctx.strokeStyle = "#ff70986b"; ctx.beginPath(); ctx.moveTo(rightEdge, this.arenaTop); ctx.lineTo(rightEdge, trackBottom); ctx.stroke();
+    ctx.restore();
+
+    const accent = REACTOR_COLORS[Math.floor((this.visualLevel - 1) / 3)];
+    const section = Math.max(0, trackBottom - this.arenaTop - 34) / 11;
+    const segmentHeight = Math.min(18, section * .62);
+    for (let index = 0; index < this.visualLevel - 1; index++) {
+      const y = this.arenaTop + 17 + ((index * 5 + 5) % 11) * section;
+      ctx.fillStyle = `${accent}a8`;
+      ctx.fillRect(leftEdge + 5, y, 3, segmentHeight);
+      ctx.fillRect(rightEdge - 8, y, 3, segmentHeight);
+      ctx.fillStyle = `${accent}24`;
+      ctx.fillRect(leftEdge + 8, y, 5, segmentHeight);
+      ctx.fillRect(rightEdge - 13, y, 5, segmentHeight);
+    }
+  }
+  drawReactor(ctx) {
+    const level = this.visualLevel;
+    const stage = Math.floor((level - 1) / 3);
+    const accent = REACTOR_COLORS[stage];
+    const radius = Math.max(28, Math.min(124, this.width * .15, (this.arenaBottom - this.arenaTop) * .43));
+    const transition = this.reducedMotion.matches ? null : this.levelTransition;
+    const phase = transition ? transition.age / LEVEL_TRANSITION_SECONDS : 1;
+    const plateLevel = phase < .17 ? level - 1 : level;
+    const reveal = phase < .17 ? 1 : Math.max(0, Math.min(1, (phase - .3) / .4));
+    ctx.save();
+    ctx.translate(this.width / 2, (this.arenaTop + this.arenaBottom) / 2);
+
+    const ambient = ctx.createRadialGradient(0, 0, radius * .12, 0, 0, radius * 2.45);
+    ambient.addColorStop(0, `${accent}65`); ambient.addColorStop(.57, `${accent}20`); ambient.addColorStop(1, `${accent}00`);
+    ctx.globalAlpha = .38 + level * .045;
+    ctx.fillStyle = ambient;
+    ctx.fillRect(-radius * 2.45, -radius * 2.45, radius * 4.9, radius * 4.9);
+    ctx.globalAlpha = 1;
+
+    if (reveal > 0) this.drawReactorPlate(ctx, radius, plateLevel, accent, reveal);
+    if (transition) this.drawReactorImpact(ctx, radius, accent, phase, level);
+    ctx.restore();
+  }
+  drawReactorPlate(ctx, radius, level, accent, opacity) {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    const steel = ctx.createLinearGradient(-radius, -radius, radius, radius);
+    steel.addColorStop(0, "#664535"); steel.addColorStop(.45, "#2c201c");
+    steel.addColorStop(.55, "#34231e"); steel.addColorStop(1, "#161110");
+    ctx.fillStyle = steel; ctx.strokeStyle = `${accent}8a`; ctx.lineWidth = 2;
+    const stage = Math.floor((level - 1) / 3);
+    const sides = 6 + stage * 2;
+    ctx.beginPath();
+    for (let index = 0; index < sides; index++) {
+      const angle = index * Math.PI * 2 / sides + Math.PI / sides;
+      ctx.lineTo(Math.cos(angle) * radius * .76, Math.sin(angle) * radius * .76);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = `${accent}60`;
+    ctx.beginPath(); ctx.arc(0, 0, radius * .57, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, radius * .9, 0, Math.PI * 2); ctx.stroke();
+    for (let ring = 0; ring < stage; ring++) {
+      ctx.beginPath(); ctx.arc(0, 0, radius * (.66 + ring * .059), 0, Math.PI * 2); ctx.stroke();
+    }
+
+    for (let index = 0; index < 12; index++) {
+      const angle = index * Math.PI / 6 - Math.PI / 2;
+      ctx.save(); ctx.rotate(angle);
+      ctx.fillStyle = index < level ? accent : "#94695144";
+      ctx.fillRect(radius * .94, -1.6, radius * .12, 3.2);
+      ctx.restore();
+    }
+    ctx.fillStyle = `${accent}92`;
+    ctx.font = `800 ${Math.round(radius * .43)}px Orbitron`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(level).padStart(2, "0"), 0, 0);
+    ctx.restore();
+  }
+  drawReactorImpact(ctx, radius, accent, phase, level) {
+    ctx.save();
+    if (phase < .26) {
+      ctx.globalAlpha = Math.min(1, phase * 7) * (1 - phase);
+      ctx.strokeStyle = "#ffdd9e"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let index = 0; index < 6; index++) {
+        const angle = index * Math.PI / 3 + .24;
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(angle + .18) * radius * .36, Math.sin(angle + .18) * radius * .36);
+        ctx.lineTo(Math.cos(angle) * radius * .72, Math.sin(angle) * radius * .72);
+      }
+      ctx.stroke();
+    }
+    const burst = Math.max(0, (phase - .13) / .87);
+    if (burst > 0) {
+      ctx.globalAlpha = (1 - burst) * .68;
+      ctx.lineWidth = 2 + (1 - burst) * 4; ctx.strokeStyle = accent;
+      ctx.beginPath(); ctx.arc(0, 0, radius * (.26 + burst * 2.25), 0, Math.PI * 2); ctx.stroke();
+      for (let index = 0; index < 14; index++) {
+        const angle = index * 2.4;
+        const travel = radius * (.24 + index % 4 * .13 + burst * (.95 + index % 5 * .25));
+        const size = radius * (.045 + index % 3 * .024);
+        ctx.save(); ctx.translate(Math.cos(angle) * travel, Math.sin(angle) * travel + burst * burst * radius * .32);
+        ctx.rotate(angle + burst * (index % 2 ? 3 : -3));
+        ctx.fillStyle = index % 3 ? "#80513c" : "#ffd99a";
+        ctx.strokeStyle = accent; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(-size, -size); ctx.lineTo(size * 1.6, -size * .3); ctx.lineTo(size * .2, size); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = Math.max(0, Math.min(1, phase * 7, (1 - phase) * 5));
+    ctx.fillStyle = "#ffe6b9"; ctx.strokeStyle = "#21150f"; ctx.lineWidth = 4;
+    ctx.font = `800 ${Math.round(Math.max(15, radius * .27))}px Orbitron`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const title = `NIVEAU ${String(level).padStart(2, "0")}`;
+    ctx.strokeText(title, 0, -radius * .38);
+    ctx.fillText(title, 0, -radius * .38);
     ctx.restore();
   }
   drawGates(ctx) {
@@ -737,35 +880,60 @@ class CyberCoreSorter {
       const entryAge = this.siloClock - (entries[fill - 1] ?? -1);
       const intakePulse = !this.reducedMotion.matches && entryAge >= -.08 ? Math.max(0, 1 - Math.abs(entryAge) / .32) : 0;
       const accepting = intakePulse > 0;
-      ctx.strokeStyle = "#624b3d"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
+      ctx.strokeStyle = "#8b5b40"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
       ctx.strokeStyle = accepting ? color : `${color}66`; ctx.lineWidth = accepting ? 4 : 3; ctx.beginPath(); ctx.moveTo(hatchX, intakeY); ctx.lineTo(pipeEnd, intakeY); ctx.stroke();
-      ctx.fillStyle = "#101a25"; ctx.strokeStyle = "#71889b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(hatchX, intakeY, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#171214"; ctx.strokeStyle = "#b18663"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(hatchX, intakeY, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       const hatchPulse = this.reducedMotion.matches ? 0 : Math.sin(time * 2.2) * 1.5;
       ctx.strokeStyle = accepting ? "#ffe8c9" : color; ctx.lineWidth = 2 + intakePulse * 2; ctx.beginPath(); ctx.arc(hatchX, intakeY, 11 + hatchPulse + intakePulse * 3, 0, Math.PI * 2); ctx.stroke();
 
-      // Châssis blindé extérieur et pieds du silo.
-      ctx.fillStyle = "#211a18f0"; ctx.strokeStyle = "#886954"; ctx.lineWidth = 4; this.roundRect(ctx, x, top, siloWidth, height, 22); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#41312a"; ctx.fillRect(x + 8, top + 8, siloWidth - 16, 27); ctx.fillRect(x + 8, bottom - 26, siloWidth - 16, 18);
-      ctx.strokeStyle = "#b59276"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 17, bottom); ctx.lineTo(x + 12, bottom + 18); ctx.moveTo(x + siloWidth - 17, bottom); ctx.lineTo(x + siloWidth - 12, bottom + 18); ctx.stroke();
+      const frame = ctx.createLinearGradient(x, 0, x + siloWidth, 0);
+      frame.addColorStop(0, "#251918"); frame.addColorStop(.14, "#75503d"); frame.addColorStop(.3, "#36251f");
+      frame.addColorStop(.69, "#281c19"); frame.addColorStop(.88, "#825c42"); frame.addColorStop(1, "#261917");
+      ctx.fillStyle = frame; ctx.strokeStyle = "#bc9169"; ctx.lineWidth = 2;
+      ctx.shadowColor = "#100907cc"; ctx.shadowBlur = 15;
+      this.roundRect(ctx, x, top, siloWidth, height, 20); ctx.fill();
+      ctx.shadowBlur = 0; ctx.stroke();
+      ctx.strokeStyle = "#261814"; ctx.lineWidth = 2;
+      this.roundRect(ctx, x + 5, top + 5, siloWidth - 10, height - 10, 15); ctx.stroke();
 
-      // Chambre vitrée, reflet et énergie de remplissage.
-      const glass = ctx.createLinearGradient(chamberX, 0, chamberX + chamberW, 0); glass.addColorStop(0, `${color}18`); glass.addColorStop(.28, "rgba(220,245,255,.08)"); glass.addColorStop(.48, "rgba(255,255,255,.015)"); glass.addColorStop(1, `${color}12`);
-      ctx.fillStyle = glass; ctx.strokeStyle = `${color}88`; ctx.lineWidth = 2; this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, 13); ctx.fill(); ctx.stroke();
-      ctx.save(); this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, 13); ctx.clip();
-      const energyTop = chamberY + chamberH * (1 - gauge); const energy = ctx.createLinearGradient(0, energyTop, 0, chamberY + chamberH); energy.addColorStop(0, `${color}22`); energy.addColorStop(1, `${color}55`); ctx.fillStyle = energy; ctx.fillRect(chamberX, energyTop, chamberW, chamberY + chamberH - energyTop);
-      ctx.globalAlpha = .13; ctx.strokeStyle = color; ctx.lineWidth = 1; for (let line = chamberY + 13; line < chamberY + chamberH; line += 17) { ctx.beginPath(); ctx.moveTo(chamberX, line); ctx.lineTo(chamberX + chamberW, line - 7); ctx.stroke(); }
-      ctx.globalAlpha = 1;
+      const cap = ctx.createLinearGradient(0, top, 0, top + 31);
+      cap.addColorStop(0, "#b68860"); cap.addColorStop(.36, "#614230"); cap.addColorStop(1, "#2c1e19");
+      ctx.fillStyle = cap; ctx.strokeStyle = "#c7946c9a"; ctx.lineWidth = 1;
+      this.roundRect(ctx, x + 9, top + 8, siloWidth - 18, 25, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#30201c";
+      this.roundRect(ctx, x + 9, bottom - 25, siloWidth - 18, 17, 5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = `${color}85`;
+      for (let index = 0; index < 3; index++) ctx.fillRect(x + siloWidth / 2 - 12 + index * 9, bottom - 19, 6, 3);
+
+      const glassRadius = Math.min(20, chamberW / 3);
+      const glass = ctx.createLinearGradient(chamberX, 0, chamberX + chamberW, 0);
+      glass.addColorStop(0, "#120e11"); glass.addColorStop(.19, `${color}26`); glass.addColorStop(.49, "#161416");
+      glass.addColorStop(.79, `${color}16`); glass.addColorStop(1, "#0b1014");
+      ctx.fillStyle = glass; ctx.strokeStyle = `${color}85`; ctx.lineWidth = 2;
+      this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, glassRadius); ctx.fill(); ctx.stroke();
+      ctx.save(); this.roundRect(ctx, chamberX, chamberY, chamberW, chamberH, glassRadius); ctx.clip();
+      const energyTop = chamberY + chamberH * (1 - gauge);
+      const energy = ctx.createLinearGradient(0, energyTop, 0, chamberY + chamberH);
+      energy.addColorStop(0, `${color}49`); energy.addColorStop(.14, `${color}21`); energy.addColorStop(1, `${color}52`);
+      ctx.fillStyle = energy; ctx.fillRect(chamberX, energyTop, chamberW, chamberY + chamberH - energyTop);
+      ctx.strokeStyle = `${color}52`; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(chamberX, energyTop); ctx.lineTo(chamberX + chamberW, energyTop); ctx.stroke();
+
+      const reflection = ctx.createLinearGradient(chamberX, 0, chamberX + chamberW * .22, 0);
+      reflection.addColorStop(0, "#fff2db00"); reflection.addColorStop(.44, "#fff4ea2e"); reflection.addColorStop(1, "#fff2db00");
+      ctx.fillStyle = reflection; ctx.fillRect(chamberX, chamberY + 7, chamberW * .22, chamberH - 14);
       this.drawSiloElectrons(ctx, type, chamberX, chamberY, chamberW, chamberH, intakeY, fill, entries);
       if (clear) this.drawSiloPurge(ctx, clear, color, chamberX, chamberY, chamberW, chamberH);
       ctx.restore();
-      ctx.fillStyle = "rgba(255,255,255,.15)"; this.roundRect(ctx, chamberX + 7, chamberY + 8, Math.max(3, chamberW * .045), chamberH - 18, 3); ctx.fill();
 
       // Jauge verticale, plaque technique et boulons d'armature.
-      const gaugeX = isCyan ? x + siloWidth - 8 : x + 4;
+      const gaugeX = isCyan ? x + siloWidth - 10 : x + 5;
       const gaugeHeight = chamberH - 16;
       const gaugeTop = chamberY + 8 + gaugeHeight * (1 - gauge);
-      ctx.fillStyle = "#071018"; ctx.fillRect(gaugeX, chamberY + 8, 4, gaugeHeight);
-      ctx.fillStyle = color; ctx.fillRect(gaugeX, gaugeTop, 4, gaugeHeight * gauge);
+      ctx.fillStyle = "#150f10"; ctx.fillRect(gaugeX, chamberY + 8, 5, gaugeHeight);
+      ctx.fillStyle = color; ctx.fillRect(gaugeX, gaugeTop, 5, gaugeHeight * gauge);
+      ctx.fillStyle = "#261714b0";
+      for (let tick = 1; tick < 8; tick++) ctx.fillRect(gaugeX, chamberY + 8 + gaugeHeight * tick / 8, 5, 1.5);
       if (accepting) {
         ctx.globalAlpha = intakePulse;
         ctx.fillStyle = "#ffe8c9"; ctx.fillRect(gaugeX - 1, gaugeTop - 2, 6, 4);
@@ -780,7 +948,11 @@ class CyberCoreSorter {
         ctx.moveTo(0, -6); ctx.lineTo(6, 0); ctx.lineTo(0, 6); ctx.lineTo(-6, 0); ctx.closePath();
       }
       ctx.stroke(); ctx.restore();
-      [[x+10,top+12],[x+siloWidth-10,top+12],[x+10,bottom-10],[x+siloWidth-10,bottom-10]].forEach(([boltX,boltY]) => { ctx.fillStyle = "#9fb0bd"; ctx.beginPath(); ctx.arc(boltX,boltY,2.2,0,Math.PI*2); ctx.fill(); });
+      [[x + 12, top + 15], [x + siloWidth - 12, top + 15], [x + 12, bottom - 16], [x + siloWidth - 12, bottom - 16]].forEach(([boltX, boltY]) => {
+        ctx.fillStyle = "#bb8b63"; ctx.strokeStyle = "#3e2d27"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(boltX, boltY, 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#e8bb90"; ctx.fillRect(boltX - 1.7, boltY - .5, 3.4, 1);
+      });
 
       ctx.restore();
     });
@@ -795,9 +967,6 @@ class CyberCoreSorter {
     const padding = radius * 2 + 2;
     const intakeX = type === "cyan" ? x + width - padding : x + padding;
     const phaseOffset = type === "cyan" ? .2 : 1.6;
-    ctx.lineWidth = 1.5;
-    ctx.lineCap = "round";
-    ctx.strokeStyle = `${color}66`;
 
     for (let index = 0; index < fill; index++) {
       const age = clock - (starts[index] ?? -1);
@@ -811,11 +980,6 @@ class CyberCoreSorter {
       const px = intakeX + (roamX - intakeX) * progress;
       const py = intakeY + (roamY - intakeY) * progress;
 
-      if (!reduceMotion) {
-        const tailX = entry < 1 ? px + (intakeX - px) * .18 : px + Math.sin(phaseX) * 7;
-        const tailY = entry < 1 ? py + (intakeY - py) * .18 : py - Math.cos(phaseY) * 13;
-        ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(px, py); ctx.stroke();
-      }
       ctx.fillStyle = `${color}40`;
       ctx.beginPath(); ctx.arc(px, py, radius * 1.8, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = color;
@@ -943,8 +1107,9 @@ class CyberCoreSorter {
     ctx.scale(squash, 1 / squash);
     this.drawCoreSprite(ctx, type, radius);
 
-    const fuseX = radius * CORE_FUSE_X[type];
-    const fuseY = -radius * 1.05;
+    const racer = this.workshop.equipment.shell === "racer";
+    const fuseX = radius * (racer ? .33 : CORE_FUSE_X[type]);
+    const fuseY = -radius * (racer ? 1.12 : 1.05);
     const spark = animate ? (1 + Math.sin(step * 2.2)) / 2 : .5;
     const sparkSize = 1.4 + urgency * 2 + spark;
     ctx.fillStyle = critical ? "#ff9d59" : "#ffdb8d";
@@ -971,7 +1136,31 @@ class CyberCoreSorter {
     ctx.restore();
   }
   drawParticles(ctx) {
-    this.particles.forEach((particle) => { ctx.save(); ctx.globalAlpha = Math.max(0, particle.life / particle.maxLife); ctx.fillStyle = particle.color; ctx.shadowColor = particle.color; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2); ctx.fill(); ctx.restore(); });
+    if (this.blastWaves.length && !this.reducedMotion.matches) {
+      ctx.save();
+      this.blastWaves.forEach(({ x, y, color, life, radius }) => {
+        const strength = life / .8;
+        const size = radius * (1 - strength);
+        ctx.globalAlpha = strength * .7;
+        ctx.strokeStyle = color; ctx.lineWidth = 1.5 + strength * 3;
+        ctx.beginPath(); ctx.arc(x, y, size + 8, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = "#ffdaa0"; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(x, y, size * .72 + 4, 0, Math.PI * 2); ctx.stroke();
+      });
+      ctx.restore();
+    }
+    this.particles.forEach((particle) => {
+      const { x, y, size, color, pulse } = particle;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, particle.life / particle.maxLife);
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = pulse ? 5 : 10;
+      ctx.beginPath();
+      if (pulse) {
+        ctx.moveTo(x, y - size); ctx.lineTo(x + size * .7, y);
+        ctx.lineTo(x, y + size); ctx.lineTo(x - size * .7, y); ctx.closePath();
+      } else ctx.arc(x, y, size, 0, Math.PI * 2);
+      ctx.fill(); ctx.restore();
+    });
   }
 }
 

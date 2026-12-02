@@ -27,7 +27,7 @@
           <div class="hud-stat" aria-live="polite" aria-atomic="true"><small>SCORE</small><strong id="score">0</strong></div>
           <div class="hud-stat"><small>SÉRIE</small><strong id="combo">0</strong></div>
           <div class="hud-core" aria-hidden="true"><img src="assets/cyber-core-logo.png" alt="" width="44" height="44" /></div>
-          <div class="hud-stat">
+          <div class="hud-stat" aria-live="polite" aria-atomic="true">
             <small>NIVEAU</small>
             <div class="hud-level"><strong id="level">1</strong><span id="second-chance" class="second-chance hidden" role="img" aria-label="Seconde chance disponible" title="Seconde chance disponible">◇</span></div>
           </div>
@@ -66,7 +66,10 @@
             <p id="difficulty-hint" class="difficulty-hint" aria-live="polite">Cadence classique, trappes en haut et en bas.</p>
           </fieldset>
           <button id="btn-start" class="neon-btn" type="button">JOUER</button>
-          <button id="btn-leaderboard" class="leaderboard-btn" type="button"><span aria-hidden="true">◇</span> CLASSEMENT LOCAL</button>
+          <div class="start-links">
+            <button id="btn-leaderboard" class="leaderboard-btn" type="button" aria-label="Classement local">Classement</button>
+            <button id="btn-collection" class="leaderboard-btn" type="button">Collection <span id="collection-count">3/6</span></button>
+          </div>
         </section>
 
         <dialog id="leaderboard-dialog" class="leaderboard-dialog" aria-labelledby="leaderboard-title leaderboard-difficulty">
@@ -77,6 +80,14 @@
             <div class="leaderboard-head" aria-hidden="true"><span>RANG / PARTIE</span><span>SCORE</span></div>
             <ol id="leaderboard-list" class="leaderboard-list"></ol>
             <p id="leaderboard-empty" class="leaderboard-empty">Aucun score enregistré.<br />À vous d'ouvrir le classement.</p>
+          </div>
+        </dialog>
+
+        <dialog id="collection-dialog" class="leaderboard-dialog collection-dialog" aria-labelledby="collection-title">
+          <div class="leaderboard-shell glass">
+            <button id="btn-close-collection" class="dialog-close" type="button" aria-label="Fermer la collection">×</button>
+            <h2 id="collection-title">Collection</h2>
+            <div id="collection-items"></div>
           </div>
         </dialog>
 
@@ -102,6 +113,7 @@
     <script src="../../js/core/arcade-config.js"></script>
     <script src="../../js/core/arcade-local-store.js"></script>
     <script src="../../js/core/arcade-game-bridge.js"></script>
+    <script src="Cyber-CoreSorter-workshop.js"></script>
     <script src="Cyber-CoreSorter.js"></script>
   </body>
 </html>

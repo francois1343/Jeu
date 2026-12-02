@@ -9,7 +9,7 @@ const { generate, siteBase } = require("./generate-sitemap");
 const DEFAULT_SITE_URL = "https://arcade.z-studio.eu/";
 const ROOT_FILES = ["index.html", "404.html", "offline.html", "manifest.webmanifest", "service-worker.js"];
 const DIRECTORIES = ["assets", "css", "games", "js", "legal", "vendor", "admin"];
-const EXTENSIONS = new Set([".html", ".css", ".js", ".png", ".svg", ".woff2", ".txt", ".csv"]);
+const EXTENSIONS = new Set([".html", ".css", ".js", ".png", ".jpg", ".svg", ".woff2", ".txt", ".csv"]);
 
 function copyPublicDirectory(source, destination) {
   if (fs.lstatSync(source).isSymbolicLink()) throw new Error(`Lien symbolique interdit dans la sortie Web : ${source}`);
